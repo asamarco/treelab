@@ -43,6 +43,8 @@ import { arrayMove } from "@dnd-kit/sortable";
 import { useToast } from '@/hooks/use-toast';
 import {
   findNodeAndParentInDraft,
+  flattenTree,
+  forEachInstance,
   reconstructTree,
   resequenceSiblingsInDraft,
 } from '@/lib/tree-draft-utils';
@@ -102,14 +104,7 @@ export async function addNodesAction(
       const treeToUpdate = draft.find((t: TreeFile) => t.id === activeTree.id);
       if (!treeToUpdate) return;
 
-      const allNodesMap = new Map<string, WritableDraft<TreeNode>>();
-      const flattenAndMap = (nodes: WritableDraft<TreeNode>[]) => {
-        nodes.forEach(node => {
-          allNodesMap.set(node.id, node);
-          if (node.children) flattenAndMap(node.children);
-        });
-      };
-      flattenAndMap(treeToUpdate.tree);
+      let allNodesMap = flattenTree(treeToUpdate.tree);
 
       // --- Optimistic UI Update for Sibling Order ---
       const parentKey = parentIdForSequencing === 'root' ? null : parentIdForSequencing;
@@ -195,15 +190,7 @@ export async function addNodesAction(
       if (treeToUpdate) {
         const nodesToRemove = new Set((command as AddNodesCommand).payload.nodes.map(n => n.id));
 
-        const allNodesMap = new Map<string, WritableDraft<TreeNode>>();
-
-        const flatten = (nodes: WritableDraft<TreeNode>[]) => {
-          nodes.forEach(n => {
-            allNodesMap.set(n.id, n);
-            if (n.children) flatten(n.children);
-          });
-        };
-        flatten(treeToUpdate.tree);
+        const allNodesMap = flattenTree(treeToUpdate.tree);
 
         // Restore sibling order
         (command as AddNodesCommand).originalState.siblingOrders.forEach(siblingOrder => {
@@ -400,14 +387,7 @@ export async function batchUpdateNodesDataAction(
       const treeToUpdate = draft.find((t: TreeFile) => t.id === activeTreeId);
       if (!treeToUpdate) return;
 
-      const allNodesMap = new Map<string, WritableDraft<TreeNode>>();
-      const flatten = (nodes: WritableDraft<TreeNode>[]) => {
-        nodes.forEach(n => {
-          allNodesMap.set(n.id, n);
-          if (n.children) flatten(n.children);
-        });
-      };
-      flatten(treeToUpdate.tree);
+      let allNodesMap = flattenTree(treeToUpdate.tree);
 
       updatesPayload.forEach(({ nodeId, updates }) => {
         const nodeToUpdate = allNodesMap.get(nodeId);
@@ -433,14 +413,7 @@ export async function batchUpdateNodesDataAction(
       const treeToUpdate = draft.find((t) => t.id === activeTreeId);
       if (!treeToUpdate) return;
 
-      const allNodesMap = new Map<string, WritableDraft<TreeNode>>();
-      const flatten = (nodes: WritableDraft<TreeNode>[]) => {
-        nodes.forEach((n) => {
-          allNodesMap.set(n.id, n);
-          if (n.children) flatten(n.children);
-        });
-      };
-      flatten(treeToUpdate.tree);
+      const allNodesMap = flattenTree(treeToUpdate.tree);
 
       (command as UpdateNodesCommand).payload.forEach(({ nodeId, originalData }) => {
         const nodeToUpdate = allNodesMap.get(nodeId);
@@ -459,15 +432,15 @@ export async function updateNodeNamesForTemplateAction(ctx: ActionContext, templ
   const { activeTree, activeTreeId, executeCommand, findNodeAndParent } = ctx;
   if (!activeTree) return;
 
-  const updates: { id: string; updates: Partial<TreeNode> }[] = [];
+  const updatesById = new Map<string, Partial<TreeNode>>();
   const originalNodes: { [key: string]: Partial<TreeNode> } = {};
 
   const traverseAndCheck = (nodes: TreeNode[]) => {
     for (const node of nodes) {
-      if (node.templateId === template.id) {
+      if (node.templateId === template.id && !updatesById.has(node.id)) {
         const newName = generateNodeName(template, node.data);
         if (newName !== node.name) {
-          updates.push({ id: node.id, updates: { name: newName } });
+          updatesById.set(node.id, { name: newName });
           originalNodes[node.id] = { name: node.name };
         }
       }
@@ -475,6 +448,8 @@ export async function updateNodeNamesForTemplateAction(ctx: ActionContext, templ
     }
   };
   traverseAndCheck(activeTree.tree);
+
+  const updates = Array.from(updatesById.entries()).map(([id, updates]) => ({ id, updates }));
 
   if (updates.length > 0) {
 
@@ -484,11 +459,10 @@ export async function updateNodeNamesForTemplateAction(ctx: ActionContext, templ
       execute: (draft: WritableDraft<TreeFile[]>) => {
         const tree = draft.find((t: TreeFile) => t.id === activeTreeId)?.tree;
         if (!tree) return;
-        updates.forEach(({ id, updates }) => {
-          const nodeToUpdate = findNodeAndParentInDraft(id, tree)?.node;
-          if (nodeToUpdate) {
-            Object.assign(nodeToUpdate, updates);
-          }
+        updatesById.forEach((nodeUpdates, id) => {
+          forEachInstance(tree, id, (instance) => {
+            Object.assign(instance, nodeUpdates);
+          });
         });
       },
       post: async (finalTreeFile?: TreeFile, timestamp?: string) => {
@@ -505,10 +479,9 @@ export async function updateNodeNamesForTemplateAction(ctx: ActionContext, templ
         const tree = draft.find((t: TreeFile) => t.id === activeTreeId)?.tree;
         if (!tree) return;
         (command as UpdateNodesCommand).payload.forEach(({ nodeId, originalData }) => {
-          const nodeToUpdate = findNodeAndParentInDraft(nodeId, tree)?.node;
-          if (nodeToUpdate) {
-            Object.assign(nodeToUpdate, originalData);
-          }
+          forEachInstance(tree, nodeId, (instance) => {
+            Object.assign(instance, originalData);
+          });
         });
       }
     };
@@ -588,9 +561,7 @@ export async function changeMultipleNodesTemplateAction(
       const treeToUpdate = draft.find(t => t.id === activeTreeId);
       if (!treeToUpdate) return;
 
-      const allNodesMap = new Map<string, WritableDraft<TreeNode>>();
-      const flatten = (nodes: WritableDraft<TreeNode>[]) => nodes.forEach(n => { allNodesMap.set(n.id, n); if (n.children) flatten(n.children); });
-      flatten(treeToUpdate.tree);
+      let allNodesMap = flattenTree(treeToUpdate.tree);
 
       nodeIds.forEach(nodeId => {
         const node = allNodesMap.get(nodeId);
@@ -748,14 +719,7 @@ export async function deleteNodesAction(
       const treeToUpdate = draft.find((t) => t.id === activeTreeId);
       if (!treeToUpdate) return;
 
-      const allNodesMap = new Map<string, WritableDraft<TreeNode>>();
-      const flatten = (nodes: WritableDraft<TreeNode>[]) => {
-        nodes.forEach(n => {
-          allNodesMap.set(n.id, n);
-          if (n.children) flatten(n.children);
-        });
-      };
-      flatten(treeToUpdate.tree);
+      let allNodesMap = flattenTree(treeToUpdate.tree);
 
       const parentsToResequence = new Set<string | null>();
       const nodesToCheckForOrphans = new Set<string>();
@@ -791,8 +755,7 @@ export async function deleteNodesAction(
       treeToUpdate.tree = reconstructTree(Array.from(allNodesMap.values()));
 
       // Re-map for resequencing
-      allNodesMap.clear();
-      flatten(treeToUpdate.tree);
+      allNodesMap = flattenTree(treeToUpdate.tree);
 
       parentsToResequence.forEach(pId => {
         const siblings = pId ? allNodesMap.get(pId)?.children : treeToUpdate.tree;
@@ -826,14 +789,7 @@ export async function deleteNodesAction(
       const treeToUpdate = draft.find((t) => t.id === activeTreeId);
       if (!treeToUpdate) return;
 
-      const allNodesMap = new Map<string, WritableDraft<TreeNode>>();
-      const flatten = (nodes: WritableDraft<TreeNode>[]) => {
-        nodes.forEach(n => {
-          allNodesMap.set(n.id, n);
-          if (n.children) flatten(n.children);
-        });
-      };
-      flatten(treeToUpdate.tree);
+      let allNodesMap = flattenTree(treeToUpdate.tree);
 
       (cmd as DeleteNodesCommand).originalState.forEach(state => {
         state.allDeletedNodes.forEach(node => {
@@ -846,8 +802,7 @@ export async function deleteNodesAction(
 
       treeToUpdate.tree = reconstructTree(Array.from(allNodesMap.values()));
 
-      allNodesMap.clear();
-      flatten(treeToUpdate.tree);
+      allNodesMap = flattenTree(treeToUpdate.tree);
       const parentsToFix = new Set<string | null>();
       nodesToDelete.forEach(n => parentsToFix.add(n.parentId));
       parentsToFix.forEach(pId => {
@@ -1038,17 +993,8 @@ export async function moveNodesAction(
         return;
       }
 
-      const originalNodesMap = new Map<string, TreeNode>();
-      const finalNodesMap = new Map<string, TreeNode>();
-
-      const flatten = (nodes: TreeNode[], map: Map<string, TreeNode>) => {
-        nodes.forEach((n) => {
-          map.set(n.id, n);
-          if (n.children) flatten(n.children, map);
-        });
-      };
-      flatten(command.originalState.tree, originalNodesMap);
-      flatten(finalTreeFile.tree, finalNodesMap);
+      const originalNodesMap = flattenTree(command.originalState.tree);
+      const finalNodesMap = flattenTree(finalTreeFile.tree);
 
       const updates: { id: string; updates: Partial<TreeNode> }[] = [];
 
@@ -1082,14 +1028,7 @@ export async function moveNodesAction(
       const treeToUpdate = draft.find((t) => t.id === activeTreeId);
       if (!treeToUpdate) return;
 
-      const allNodesMap = new Map<string, WritableDraft<TreeNode>>();
-      const flattenAndMap = (nodes: WritableDraft<TreeNode>[]) => {
-        nodes.forEach((node) => {
-          allNodesMap.set(node.id, node);
-          if (node.children) flattenAndMap(node.children);
-        });
-      };
-      flattenAndMap(treeToUpdate.tree);
+      const allNodesMap = flattenTree(treeToUpdate.tree);
 
       moves.forEach((move) => {
         const {
@@ -1149,8 +1088,8 @@ export async function moveNodesAction(
         }
         const sourceAffectedNodes = new Set<string>(sourceSiblings.map(n => n.id));
         sourceAffectedNodes.forEach((id) => {
-          const instances = Array.from(allNodesMap.values()).filter((n) => n.id === id);
-          instances.forEach((instance) => {
+          const instance = allNodesMap.get(id);
+          if (instance) {
             instance.parentIds.forEach((pid, idx) => {
               const siblings = pid === "root" ? treeToUpdate.tree : allNodesMap.get(pid)?.children;
               if (!siblings) return;
@@ -1159,13 +1098,13 @@ export async function moveNodesAction(
                 instance.order[idx] = orderIndex;
               }
             });
-          });
+          }
         });
         // Update all clones of affected siblings
         const affectedNodes = new Set<string>(newSiblings.map((n) => n.id));
         affectedNodes.forEach((id) => {
-          const instances = Array.from(allNodesMap.values()).filter((n) => n.id === id);
-          instances.forEach((instance) => {
+          const instance = allNodesMap.get(id);
+          if (instance) {
             instance.parentIds.forEach((pid, idx) => {
               const siblings = pid === "root" ? treeToUpdate.tree : allNodesMap.get(pid)?.children;
               if (!siblings) return;
@@ -1174,7 +1113,7 @@ export async function moveNodesAction(
                 instance.order[idx] = orderIndex;
               }
             });
-          });
+          }
         });
 
         // Rebuild tree
@@ -1320,9 +1259,7 @@ export async function pasteNodesAsClonesAction(
       const tree = draft.find((t: TreeFile) => t.id === activeTreeId);
       if (!tree) return;
 
-      const allNodesMap = new Map<string, WritableDraft<TreeNode>>();
-      const flatten = (nodes: WritableDraft<TreeNode>[]) => nodes.forEach(n => { allNodesMap.set(n.id, n); if (n.children) flatten(n.children); });
-      flatten(tree.tree);
+      const allNodesMap = flattenTree(tree.tree);
 
       updates.forEach(({ nodeId, newParentId: parentId, newOrder: order }) => {
         const nodeToUpdate = allNodesMap.get(nodeId);
@@ -1344,9 +1281,7 @@ export async function pasteNodesAsClonesAction(
       const tree = draft.find((t: TreeFile) => t.id === activeTreeId);
       if (!tree) return;
 
-      const allNodesMap = new Map<string, WritableDraft<TreeNode>>();
-      const flatten = (nodes: WritableDraft<TreeNode>[]) => nodes.forEach(n => { allNodesMap.set(n.id, n); if (n.children) flatten(n.children); });
-      flatten(tree.tree);
+      const allNodesMap = flattenTree(tree.tree);
 
       (cmd as PasteAsClonesCommand).payload.clones.forEach(({ nodeId, newParentId }) => {
         const node = allNodesMap.get(nodeId);

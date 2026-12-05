@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { makeTree, describeTree, flatPlacements, defaultTemplate } from './fixtures';
+import { makeTree, describeTree, flatPlacements, defaultTemplate, assertInstancesConsistent } from './fixtures';
 import { fakeDb } from './fake-db';
 import { fullCycle, executeOn, undoOn, redoOn, assertConsistencyInvariant, knownBug } from './harness';
 import {
@@ -138,9 +138,8 @@ describe('Update Actions', () => {
     expect(redoneTree.tree.find((n) => n.id === 'A')!.name).toBe('Template: Alpha');
   });
 
-  knownBug(
-    'KNOWN BUG: updateNodeNamesForTemplate on clones: updates names across all clone instances (findNodeAndParentInDraft only updates first instance)',
-    /expected 'Old C' to be 'Item: CloneItem'/,
+  it(
+    'updateNodeNamesForTemplate on clones: updates names across all clone instances (findNodeAndParentInDraft only updates first instance)',
     async () => {
     const template = {
       ...defaultTemplate(),
@@ -205,6 +204,147 @@ describe('Update Actions', () => {
     const redoneTree = redoneTrees.find((t) => t.id === startTree.id)!;
     const redoneInstanceA = redoneTree.tree.find((n) => n.id === 'A')!.children.find((c) => c.id === 'C')!;
     expect(redoneInstanceA.name).toBe('Item: CloneItem');
+  });
+
+  it('updateNodeNamesForTemplate on clones: undo and redo update all instances and preserve memory == fake DB invariant', async () => {
+    const template = {
+      ...defaultTemplate(),
+      nameTemplate: 'Item: {title}',
+    };
+
+    const startTree = makeTree(
+      [
+        {
+          id: 'A',
+          name: 'Parent A',
+          templateId: 'other-tpl',
+          children: [
+            {
+              id: 'C',
+              name: 'Old C',
+              parentIds: ['A', 'B'],
+              order: [0, 0],
+              data: { 'f-title': 'CloneItem' },
+            },
+          ],
+        },
+        {
+          id: 'B',
+          name: 'Parent B',
+          templateId: 'other-tpl',
+          children: [
+            {
+              id: 'C',
+              name: 'Old C',
+              parentIds: ['A', 'B'],
+              order: [0, 0],
+              data: { 'f-title': 'CloneItem' },
+            },
+          ],
+        },
+        {
+          id: 'D',
+          name: 'Old D',
+          data: { 'f-title': 'SingleItem' },
+        },
+      ],
+      'tree-1',
+      'user-1',
+      'Test Tree',
+      [template]
+    );
+
+    const { memoryTree, command } = await fullCycle(startTree, async (ctx) => {
+      await updateNodeNamesForTemplateAction(ctx, template);
+    });
+
+    assertInstancesConsistent(memoryTree.tree);
+    expect(memoryTree.tree.find((n) => n.id === 'A')!.children.find((c) => c.id === 'C')!.name).toBe('Item: CloneItem');
+    expect(memoryTree.tree.find((n) => n.id === 'B')!.children.find((c) => c.id === 'C')!.name).toBe('Item: CloneItem');
+    expect(memoryTree.tree.find((n) => n.id === 'D')!.name).toBe('Item: SingleItem');
+    assertConsistencyInvariant(memoryTree);
+
+    // Undo
+    const undoneTrees = await undoOn([memoryTree], command);
+    const undoneTree = undoneTrees.find((t) => t.id === startTree.id)!;
+    assertInstancesConsistent(undoneTree.tree);
+    expect(undoneTree.tree.find((n) => n.id === 'A')!.children.find((c) => c.id === 'C')!.name).toBe('Old C');
+    expect(undoneTree.tree.find((n) => n.id === 'B')!.children.find((c) => c.id === 'C')!.name).toBe('Old C');
+    expect(undoneTree.tree.find((n) => n.id === 'D')!.name).toBe('Old D');
+    assertConsistencyInvariant(undoneTree);
+
+    // Redo
+    const redoneTrees = await redoOn([undoneTree], command);
+    const redoneTree = redoneTrees.find((t) => t.id === startTree.id)!;
+    assertInstancesConsistent(redoneTree.tree);
+    expect(redoneTree.tree.find((n) => n.id === 'A')!.children.find((c) => c.id === 'C')!.name).toBe('Item: CloneItem');
+    expect(redoneTree.tree.find((n) => n.id === 'B')!.children.find((c) => c.id === 'C')!.name).toBe('Item: CloneItem');
+    expect(redoneTree.tree.find((n) => n.id === 'D')!.name).toBe('Item: SingleItem');
+    assertConsistencyInvariant(redoneTree);
+  });
+
+  it('updateNodeNamesForTemplate on clones: post and undo send one batchUpdateNodes entry per node id', async () => {
+    const template = {
+      ...defaultTemplate(),
+      nameTemplate: 'Item: {title}',
+    };
+
+    const startTree = makeTree(
+      [
+        {
+          id: 'A',
+          name: 'Parent A',
+          templateId: 'other-tpl',
+          children: [
+            {
+              id: 'C',
+              name: 'Old C',
+              parentIds: ['A', 'B'],
+              order: [0, 0],
+              data: { 'f-title': 'CloneItem' },
+            },
+          ],
+        },
+        {
+          id: 'B',
+          name: 'Parent B',
+          templateId: 'other-tpl',
+          children: [
+            {
+              id: 'C',
+              name: 'Old C',
+              parentIds: ['A', 'B'],
+              order: [0, 0],
+              data: { 'f-title': 'CloneItem' },
+            },
+          ],
+        },
+        {
+          id: 'D',
+          name: 'Old D',
+          data: { 'f-title': 'SingleItem' },
+        },
+      ],
+      'tree-1',
+      'user-1',
+      'Test Tree',
+      [template]
+    );
+
+    const { memoryTree, command } = await fullCycle(startTree, async (ctx) => {
+      await updateNodeNamesForTemplateAction(ctx, template);
+    });
+
+    const postCalls = fakeDb.calls.filter((c) => c.method === 'batchUpdateNodes');
+    expect(postCalls).toHaveLength(1);
+    const postPayload = postCalls[0].args[0] as Array<{ id: string }>;
+    expect(postPayload.map((u) => u.id)).toEqual(['C', 'D']);
+
+    await undoOn([memoryTree], command);
+    const allCalls = fakeDb.calls.filter((c) => c.method === 'batchUpdateNodes');
+    expect(allCalls).toHaveLength(2);
+    const undoPayload = allCalls[1].args[0] as Array<{ id: string }>;
+    expect(undoPayload.map((u) => u.id)).toEqual(['C', 'D']);
   });
 
   it('toggle starred on regular node: toggles isStarred', async () => {

@@ -94,3 +94,36 @@ export const resequenceSiblingsInDraft = (
     }
   });
 };
+
+/**
+ * Flattens a tree into a Map keyed by node id (one entry per id).
+ * The LAST visited instance in depth-first order wins, because reconstructTree
+ * and moveNodesAction depend on this semantics.
+ */
+export function flattenTree<T extends TreeNode>(nodes: T[]): Map<string, T> {
+  const map = new Map<string, T>();
+  const walk = (list: T[]) => {
+    list.forEach((n) => {
+      map.set(n.id, n);
+      if (n.children) walk(n.children as T[]);
+    });
+  };
+  walk(nodes);
+  return map;
+}
+
+export function forEachInstance<T extends TreeNode>(
+  nodes: T[],
+  nodeId: string,
+  fn: (instance: T, parentNode: T | null) => void,
+  parentNode: T | null = null
+): void {
+  for (const n of nodes) {
+    if (n.id === nodeId) {
+      fn(n, parentNode);
+    }
+    if (n.children && n.children.length > 0) {
+      forEachInstance(n.children as T[], nodeId, fn, n);
+    }
+  }
+}
