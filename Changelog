@@ -1,3 +1,11 @@
+v0.8.6
+
+Refactor: convert Query fields as plugin
+Feature: add Kanban and Calendar as field type plugins (queries with visualization)
+Feature: Key shortcuts 0-9 assignable to nodes (node dashboards/quick bookmarks)
+Bugfix/Improvement: Use preferred expansion depth in node explorer, add a slider to quickly adjust the value for the current view.
+Bugfix: render placeholders consistently in all parts of the interface
+
 v0.8.5
 
 Feature: per-user storage usage reporting in Admin panel
