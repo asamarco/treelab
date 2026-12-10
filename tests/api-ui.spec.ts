@@ -1,21 +1,36 @@
 import { test, expect } from '@playwright/test';
 import fs from 'fs';
 import path from 'path';
+import { acquireEnvLock, releaseEnvLock, setApiEnabledAndWait } from './env-lock';
 
 test.describe('API UI Enablement in Settings', () => {
   let originalConfigContent: string;
   let configPath: string;
+  let lockAcquired = false;
 
-  test.beforeAll(() => {
+  test.beforeAll(async () => {
+    await acquireEnvLock();
+    lockAcquired = true;
+
     const envPath = path.join(process.cwd(), '.env');
-    const txtPath = path.join(process.cwd(), 'config.txt');
-    const jsonPath = path.join(process.cwd(), 'config.json');
-    configPath = fs.existsSync(envPath) ? envPath : fs.existsSync(txtPath) ? txtPath : jsonPath;
+    configPath = fs.existsSync(envPath) ? envPath : '';
+    if (!configPath) {
+      throw new Error('No .env file found');
+    }
     originalConfigContent = fs.readFileSync(configPath, 'utf8');
   });
 
   test.afterAll(() => {
-    fs.writeFileSync(configPath, originalConfigContent, 'utf8');
+    try {
+      if (configPath && originalConfigContent) {
+        fs.writeFileSync(configPath, originalConfigContent, 'utf8');
+      }
+    } finally {
+      if (lockAcquired) {
+        releaseEnvLock();
+        lockAcquired = false;
+      }
+    }
   });
 
   test('should hide or show PAT key management in settings page based on configuration', async ({ page }) => {
@@ -28,24 +43,22 @@ test.describe('API UI Enablement in Settings', () => {
     await page.getByRole('button', { name: 'Create an account' }).click();
     await expect(page).toHaveURL('/');
 
-    // 2. Set API to disabled
-    if (configPath.endsWith('.env') || configPath.endsWith('.txt')) {
-      fs.writeFileSync(configPath, originalConfigContent.replace(/ENABLE_API=true/g, 'ENABLE_API=false'), 'utf8');
-    } else {
-      const configObj = JSON.parse(originalConfigContent);
-      configObj.ENABLE_API = false;
-      fs.writeFileSync(configPath, JSON.stringify(configObj, null, 2), 'utf8');
-    }
+    // 2. Set API to disabled and wait for Next.js to reload .env
+    await setApiEnabledAndWait(configPath, originalConfigContent, false);
 
     // Go to settings and check that Personal Access Tokens card is not visible
-    await page.goto('/settings');
-    await expect(page.locator('text=Personal Access Tokens')).not.toBeVisible();
+    await expect(async () => {
+      await page.goto('/settings');
+      await expect(page.locator('text=Personal Access Tokens')).not.toBeVisible();
+    }).toPass({ timeout: 15_000 });
 
-    // 3. Set API to enabled
-    fs.writeFileSync(configPath, originalConfigContent, 'utf8');
+    // 3. Set API to enabled and wait for Next.js to reload .env
+    await setApiEnabledAndWait(configPath, originalConfigContent, true);
 
     // Reload settings page and check that Personal Access Tokens card is visible
-    await page.goto('/settings');
-    await expect(page.locator('text=Personal Access Tokens').first()).toBeVisible();
+    await expect(async () => {
+      await page.goto('/settings');
+      await expect(page.locator('text=Personal Access Tokens').first()).toBeVisible();
+    }).toPass({ timeout: 15_000 });
   });
 });

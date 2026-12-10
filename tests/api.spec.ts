@@ -1,6 +1,7 @@
 import { test, expect, APIRequestContext, request as playwrightRequest } from '@playwright/test';
 import fs from 'fs';
 import path from 'path';
+import { acquireEnvLock, releaseEnvLock, setApiEnabledAndWait } from './env-lock';
 
 test.describe.serial('REST API (v1)', () => {
   let apiContext: APIRequestContext;
@@ -9,33 +10,24 @@ test.describe.serial('REST API (v1)', () => {
   let templateId: string;
   let nodeId: string;
   let originalConfigContent: string;
+  let lockAcquired = false;
 
   test.beforeAll(async ({ browser }) => {
+    await acquireEnvLock();
+    lockAcquired = true;
+
     // Store original config and ensure API is disabled first
     const envPath = path.join(process.cwd(), '.env');
-    const txtPath = path.join(process.cwd(), 'config.txt');
-    const jsonPath = path.join(process.cwd(), 'config.json');
-    const configPath = fs.existsSync(envPath) ? envPath : fs.existsSync(txtPath) ? txtPath : jsonPath;
-
+    const configPath = fs.existsSync(envPath) ? envPath : '';
+    if (!configPath) {
+      throw new Error('No .env file found');
+    }
     originalConfigContent = fs.readFileSync(configPath, 'utf8');
 
-    if (configPath.endsWith('.env') || configPath.endsWith('.txt')) {
-      fs.writeFileSync(configPath, originalConfigContent.replace(/ENABLE_API=true/g, 'ENABLE_API=false'), 'utf8');
-    } else {
-      const configObj = JSON.parse(originalConfigContent);
-      configObj.ENABLE_API = false;
-      fs.writeFileSync(configPath, JSON.stringify(configObj, null, 2), 'utf8');
-    }
+    await setApiEnabledAndWait(configPath, originalConfigContent, false);
 
-    const checkDisabledContext = await playwrightRequest.newContext({
-      baseURL: 'http://localhost:9002',
-    });
-    const disabledRes = await checkDisabledContext.get('/api/v1');
-    expect(disabledRes.status()).toBe(404);
-    await checkDisabledContext.dispose();
-
-    // Now enable API for the actual tests
-    fs.writeFileSync(configPath, originalConfigContent, 'utf8');
+    // Now enable API for the actual tests and wait for Next.js to reload .env
+    await setApiEnabledAndWait(configPath, originalConfigContent, true);
 
     const context = await browser.newContext();
     const page = await context.newPage();
@@ -84,16 +76,21 @@ test.describe.serial('REST API (v1)', () => {
   });
 
   test.afterAll(async () => {
-    // Restore original config
-    const txtPath = path.join(process.cwd(), 'config.txt');
-    const jsonPath = path.join(process.cwd(), 'config.json');
-    const configPath = fs.existsSync(txtPath) ? txtPath : jsonPath;
+    try {
+      // Restore original config
+      const configPath = path.join(process.cwd(), '.env');
 
-    if (originalConfigContent) {
-      fs.writeFileSync(configPath, originalConfigContent, 'utf8');
-    }
-    if (apiContext) {
-      await apiContext.dispose();
+      if (originalConfigContent) {
+        fs.writeFileSync(configPath, originalConfigContent, 'utf8');
+      }
+      if (apiContext) {
+        await apiContext.dispose();
+      }
+    } finally {
+      if (lockAcquired) {
+        releaseEnvLock();
+        lockAcquired = false;
+      }
     }
   });
 
