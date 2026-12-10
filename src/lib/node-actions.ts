@@ -519,8 +519,9 @@ export async function changeNodeTemplateAction(ctx: ActionContext, nodeId: strin
     execute: (draft: WritableDraft<TreeFile[]>) => {
       const tree = draft.find((t: TreeFile) => t.id === activeTreeId)?.tree;
       if (!tree) return;
-      const nodeToUpdate = findNodeAndParentInDraft(nodeId, tree)?.node;
-      if (nodeToUpdate) Object.assign(nodeToUpdate, updates);
+      forEachInstance(tree, nodeId, (instance) => {
+        Object.assign(instance, updates);
+      });
     },
     post: async (finalTreeFile?: TreeFile, timestamp?: string) => {
       await updateNodeInDb(nodeId, updates, timestamp);
@@ -533,10 +534,9 @@ export async function changeNodeTemplateAction(ctx: ActionContext, nodeId: strin
       const originalData = { templateId: originalNode.templateId, data: originalNode.data };
       const tree = draft.find((t: TreeFile) => t.id === activeTreeId)?.tree;
       if (!tree) return;
-      const nodeToUpdate = findNodeAndParentInDraft(nodeId, tree)?.node;
-      if (nodeToUpdate) {
-        Object.assign(nodeToUpdate, originalData);
-      }
+      forEachInstance(tree, nodeId, (instance) => {
+        Object.assign(instance, originalData);
+      });
     }
   };
   await executeCommand(command);
@@ -1317,7 +1317,7 @@ export async function toggleStarredForSelectedNodesAction(ctx: ActionContext) {
 
   const originalData = nodeIds.map(nodeId => ({
     nodeId,
-    originalData: { isStarred: findNodeAndParent(nodeId, activeTree.tree)?.node.isStarred }
+    originalData: { isStarred: !!findNodeAndParent(nodeId, activeTree.tree)?.node.isStarred }
   }));
 
   const command: UpdateNodesCommand = {
@@ -1327,8 +1327,9 @@ export async function toggleStarredForSelectedNodesAction(ctx: ActionContext) {
       const tree = draft.find((t: TreeFile) => t.id === activeTree.id)?.tree;
       if (!tree) return;
       updates.forEach(({ id, updates }) => {
-        const node = findNodeAndParentInDraft(id, tree)?.node;
-        if (node) Object.assign(node, updates);
+        forEachInstance(tree, id, (instance) => {
+          Object.assign(instance, updates);
+        });
       });
     },
     post: async (finalTreeFile?: TreeFile, timestamp?: string) => {
@@ -1345,10 +1346,9 @@ export async function toggleStarredForSelectedNodesAction(ctx: ActionContext) {
       const tree = draft.find((t: TreeFile) => t.id === activeTree.id)?.tree;
       if (!tree) return;
       (command as UpdateNodesCommand).payload.forEach(({ nodeId, originalData }) => {
-        const node = findNodeAndParentInDraft(nodeId, tree)?.node;
-        if (node) {
-          Object.assign(node, originalData);
-        }
+        forEachInstance(tree, nodeId, (instance) => {
+          Object.assign(instance, originalData);
+        });
       });
     },
   };

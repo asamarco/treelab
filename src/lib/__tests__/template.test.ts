@@ -133,9 +133,8 @@ describe('Change Template Actions', () => {
     expect(undoneTree.tree.find((n) => n.id === 'B')!.templateId).toBe('t-1');
   });
 
-  knownBug(
-    'KNOWN BUG: template change on a descendant of a clone: asserts name and data preserved across all clone branches (findNodeAndParentInDraft only updates first instance)',
-    /templateId of the instance under B: expected 't-1' to be 't-2'/,
+  it(
+    'template change on a descendant of a clone: asserts name and data preserved across all clone branches (findNodeAndParentInDraft only updates first instance)',
     async () => {
     const startTree = getStartingTree();
     // D is a child of clone C (so D appears under A->C and B->C)
@@ -167,9 +166,8 @@ describe('Change Template Actions', () => {
    * KNOWN BUG 4a: after changeNodeTemplateAction on a clone C, all instances of C are consistent
    * (currently findNodeAndParentInDraft only updates the first instance found in draft).
    */
-  knownBug(
-    'KNOWN BUG: (a) after changeNodeTemplateAction on clone C, all instances of C are consistent (assertInstancesConsistent)',
-    /Instances inconsistent for node C/,
+  it(
+    '(a) after changeNodeTemplateAction on clone C, all instances of C are consistent (assertInstancesConsistent)',
     async () => {
       const startTree = getStartingTree();
       const { memoryTree } = await fullCycle(startTree, async (ctx) => {
@@ -184,9 +182,8 @@ describe('Change Template Actions', () => {
    * KNOWN BUG 4b: after changeNodeTemplateAction on clone C AND then moving an unrelated node,
    * the new templateId and data are present in every instance of C.
    */
-  knownBug(
-    'KNOWN BUG: (b) after template change on clone C and moving unrelated node, new templateId and data are present in every instance of C',
-    /templateIds of all instances of C after move: expected \[ 't-1', 't-1' \] to deeply equal \[ 't-2', 't-2' \]/,
+  it(
+    '(b) after template change on clone C and moving unrelated node, new templateId and data are present in every instance of C',
     async () => {
       const startTree = getStartingTree();
       const { memoryTree } = await fullCycle(startTree, async (ctx) => {
@@ -267,9 +264,8 @@ describe('Change Template Actions', () => {
    * also causes C to revert across all instances because reconstructTree flattens the tree
    * into an allNodesMap where the second stale instance overwrites the updated first instance.
    */
-  knownBug(
-    'KNOWN BUG: (c) after template change on clone C and moving unrelated node D, all instances of C have the new templateId',
-    /templateIds of all instances of C after unrelated move: expected \[ 't-1', 't-1' \] to deeply equal \[ 't-2', 't-2' \]/,
+  it(
+    '(c) after template change on clone C and moving unrelated node D, all instances of C have the new templateId',
     async () => {
       // Tree with roots A, B, and unrelated root D
       // C is a cloned child under A and B
@@ -340,4 +336,93 @@ describe('Change Template Actions', () => {
       expect(ids, 'templateIds of all instances of C after unrelated move').toEqual(['t-2', 't-2']);
     }
   );
+
+  it('changeNodeTemplateAction on clone C: undo and redo update all instances and preserve memory == fake DB invariant', async () => {
+    const startTree = getStartingTree();
+    const { memoryTree, command } = await fullCycle(startTree, async (ctx) => {
+      await changeNodeTemplateAction(ctx, 'C', 't-2');
+    });
+
+    assertInstancesConsistent(memoryTree.tree);
+    const cAfterExecA = memoryTree.tree.find((n) => n.id === 'A')!.children.find((c) => c.id === 'C')!;
+    const cAfterExecB = memoryTree.tree.find((n) => n.id === 'B')!.children.find((c) => c.id === 'C')!;
+    expect(cAfterExecA.templateId).toBe('t-2');
+    expect(cAfterExecB.templateId).toBe('t-2');
+    expect(cAfterExecA.data).toEqual({ 'f-common2': 'Val C' });
+    expect(cAfterExecB.data).toEqual({ 'f-common2': 'Val C' });
+    assertConsistencyInvariant(memoryTree);
+
+    // Undo
+    const undoneTrees = await undoOn([memoryTree], command);
+    const undoneTree = undoneTrees.find((t) => t.id === startTree.id)!;
+    assertInstancesConsistent(undoneTree.tree);
+    const cAfterUndoA = undoneTree.tree.find((n) => n.id === 'A')!.children.find((c) => c.id === 'C')!;
+    const cAfterUndoB = undoneTree.tree.find((n) => n.id === 'B')!.children.find((c) => c.id === 'C')!;
+    expect(cAfterUndoA.templateId).toBe('t-1');
+    expect(cAfterUndoB.templateId).toBe('t-1');
+    expect(cAfterUndoA.data).toEqual({ 'f-common': 'Val C', 'f-extra1': 'Extra C' });
+    expect(cAfterUndoB.data).toEqual({ 'f-common': 'Val C', 'f-extra1': 'Extra C' });
+    assertConsistencyInvariant(undoneTree);
+
+    // Redo
+    const redoneTrees = await redoOn([undoneTree], command);
+    const redoneTree = redoneTrees.find((t) => t.id === startTree.id)!;
+    assertInstancesConsistent(redoneTree.tree);
+    const cAfterRedoA = redoneTree.tree.find((n) => n.id === 'A')!.children.find((c) => c.id === 'C')!;
+    const cAfterRedoB = redoneTree.tree.find((n) => n.id === 'B')!.children.find((c) => c.id === 'C')!;
+    expect(cAfterRedoA.templateId).toBe('t-2');
+    expect(cAfterRedoB.templateId).toBe('t-2');
+    expect(cAfterRedoA.data).toEqual({ 'f-common2': 'Val C' });
+    expect(cAfterRedoB.data).toEqual({ 'f-common2': 'Val C' });
+    assertConsistencyInvariant(redoneTree);
+  });
+
+  it('changeNodeTemplateAction on three-instance clone C (middle instance changed): updates all three instances', async () => {
+    const t1 = {
+      id: 't-1',
+      name: 'Template 1',
+      fields: [{ id: 'f-common', name: 'Common', type: 'text' as const }],
+      conditionalRules: [],
+    };
+    const t2 = {
+      id: 't-2',
+      name: 'Template 2',
+      fields: [{ id: 'f-common2', name: 'Common', type: 'text' as const }],
+      conditionalRules: [],
+    };
+    const threeCloneTree = makeTree(
+      [
+        {
+          id: 'A',
+          templateId: 't-1',
+          children: [{ id: 'C', templateId: 't-1', parentIds: ['A', 'B', 'D'], order: [0, 0, 0], data: { 'f-common': 'Val C' } }],
+        },
+        {
+          id: 'B',
+          templateId: 't-1',
+          children: [{ id: 'C', templateId: 't-1', parentIds: ['A', 'B', 'D'], order: [0, 0, 0], data: { 'f-common': 'Val C' } }],
+        },
+        {
+          id: 'D',
+          templateId: 't-1',
+          children: [{ id: 'C', templateId: 't-1', parentIds: ['A', 'B', 'D'], order: [0, 0, 0], data: { 'f-common': 'Val C' } }],
+        },
+      ],
+      'tree-1',
+      'user-1',
+      'Three Clone Tree',
+      [t1, t2]
+    );
+
+    const { memoryTree } = await fullCycle(threeCloneTree, async (ctx) => {
+      await changeNodeTemplateAction(ctx, 'C', 't-2');
+    });
+
+    assertInstancesConsistent(memoryTree.tree);
+    for (const parentId of ['A', 'B', 'D']) {
+      const inst = memoryTree.tree.find((n) => n.id === parentId)!.children.find((c) => c.id === 'C')!;
+      expect(inst.templateId).toBe('t-2');
+      expect(inst.data).toEqual({ 'f-common2': 'Val C' });
+    }
+  });
 });

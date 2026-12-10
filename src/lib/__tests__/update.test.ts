@@ -373,9 +373,8 @@ describe('Update Actions', () => {
     expect(redoneTree.tree.find((n) => n.id === 'A')!.isStarred).toBe(true);
   });
 
-  knownBug(
-    'KNOWN BUG: toggle starred on a clone: updates isStarred across all instances (currently findNodeAndParentInDraft only updates first instance)',
-    /isStarred of the instance under B: expected false to be true/,
+  it(
+    'toggle starred on a clone: updates isStarred across all instances (currently findNodeAndParentInDraft only updates first instance)',
     async () => {
       const startTree = getStartingTree();
       const { memoryTree } = await fullCycle(
@@ -394,4 +393,86 @@ describe('Update Actions', () => {
       assertConsistencyInvariant(memoryTree);
     }
   );
+
+  it('toggle starred on a clone: undo and redo update all instances and preserve memory == fake DB invariant', async () => {
+    const startTree = getStartingTree();
+    const { memoryTree, command } = await fullCycle(
+      startTree,
+      async (ctx) => {
+        await toggleStarredForSelectedNodesAction(ctx);
+      },
+      { selectedNodeIds: ['C_A'] }
+    );
+
+    assertInstancesConsistent(memoryTree.tree);
+    expect(memoryTree.tree.find((n) => n.id === 'A')!.children.find((c) => c.id === 'C')!.isStarred).toBe(true);
+    expect(memoryTree.tree.find((n) => n.id === 'B')!.children.find((c) => c.id === 'C')!.isStarred).toBe(true);
+    assertConsistencyInvariant(memoryTree);
+
+    // Undo
+    const undoneTrees = await undoOn([memoryTree], command);
+    const undoneTree = undoneTrees.find((t) => t.id === startTree.id)!;
+    assertInstancesConsistent(undoneTree.tree);
+    expect(undoneTree.tree.find((n) => n.id === 'A')!.children.find((c) => c.id === 'C')!.isStarred).toBe(false);
+    expect(undoneTree.tree.find((n) => n.id === 'B')!.children.find((c) => c.id === 'C')!.isStarred).toBe(false);
+    assertConsistencyInvariant(undoneTree);
+
+    // Redo
+    const redoneTrees = await redoOn([undoneTree], command);
+    const redoneTree = redoneTrees.find((t) => t.id === startTree.id)!;
+    assertInstancesConsistent(redoneTree.tree);
+    expect(redoneTree.tree.find((n) => n.id === 'A')!.children.find((c) => c.id === 'C')!.isStarred).toBe(true);
+    expect(redoneTree.tree.find((n) => n.id === 'B')!.children.find((c) => c.id === 'C')!.isStarred).toBe(true);
+    assertConsistencyInvariant(redoneTree);
+  });
+
+  it('toggle starred on a clone: post and undo send one batchUpdateNodes entry per node id', async () => {
+    const startTree = getStartingTree();
+    const { memoryTree, command } = await fullCycle(
+      startTree,
+      async (ctx) => {
+        await toggleStarredForSelectedNodesAction(ctx);
+      },
+      { selectedNodeIds: ['C_A', 'C_B', 'A_root'] }
+    );
+
+    const postCalls = fakeDb.calls.filter((c) => c.method === 'batchUpdateNodes');
+    expect(postCalls).toHaveLength(1);
+    const postPayload = postCalls[0].args[0] as Array<{ id: string }>;
+    expect(postPayload.map((u) => u.id)).toEqual(['C', 'A']);
+
+    await undoOn([memoryTree], command);
+    const allCalls = fakeDb.calls.filter((c) => c.method === 'batchUpdateNodes');
+    expect(allCalls).toHaveLength(2);
+    const undoPayload = allCalls[1].args[0] as Array<{ id: string }>;
+    expect(undoPayload.map((u) => u.id)).toEqual(['C', 'A']);
+  });
+
+  it('toggle starred on node with undefined isStarred: toggle then undo leaves memory and fake DB unstarred', async () => {
+    const startTree = getStartingTree();
+    const nodeA = startTree.tree.find((n) => n.id === 'A')!;
+    delete (nodeA as any).isStarred;
+    expect('isStarred' in nodeA).toBe(false);
+
+    const { memoryTree, command } = await fullCycle(
+      startTree,
+      async (ctx) => {
+        await toggleStarredForSelectedNodesAction(ctx);
+      },
+      { selectedNodeIds: ['A_root'] }
+    );
+
+    expect(memoryTree.tree.find((n) => n.id === 'A')!.isStarred).toBe(true);
+    assertConsistencyInvariant(memoryTree);
+
+    const undoneTrees = await undoOn([memoryTree], command);
+    const undoneTree = undoneTrees.find((t) => t.id === startTree.id)!;
+    expect(undoneTree.tree.find((n) => n.id === 'A')!.isStarred).toBe(false);
+    assertConsistencyInvariant(undoneTree);
+
+    const redoneTrees = await redoOn([undoneTree], command);
+    const redoneTree = redoneTrees.find((t) => t.id === startTree.id)!;
+    expect(redoneTree.tree.find((n) => n.id === 'A')!.isStarred).toBe(true);
+    assertConsistencyInvariant(redoneTree);
+  });
 });
