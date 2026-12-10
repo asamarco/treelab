@@ -489,6 +489,28 @@ export async function updateNodeNamesForTemplateAction(ctx: ActionContext, templ
   }
 }
 
+const TEXT_LIKE_FIELD_TYPES = new Set(['text', 'textarea', 'dropdown', 'dynamic-dropdown']);
+
+export function mapDataToTemplate(
+  oldTemplate: Template | undefined,
+  newTemplate: Template,
+  data: Record<string, any>
+): Record<string, any> {
+  const newData: Record<string, any> = {};
+  if (!oldTemplate) return newData;
+  newTemplate.fields.forEach((newField) => {
+    const oldField = oldTemplate.fields.find((f) => f.name === newField.name);
+    if (!oldField || data[oldField.id] === undefined) return;
+    const compatible =
+      oldField.type === newField.type ||
+      (TEXT_LIKE_FIELD_TYPES.has(oldField.type) && TEXT_LIKE_FIELD_TYPES.has(newField.type));
+    if (compatible) {
+      newData[newField.id] = data[oldField.id];
+    }
+  });
+  return newData;
+}
+
 export async function changeNodeTemplateAction(ctx: ActionContext, nodeId: string, newTemplateId: string) {
   const { activeTree, activeTreeId, executeCommand, findNodeAndParent } = ctx;
   if (!activeTree) return;
@@ -500,22 +522,15 @@ export async function changeNodeTemplateAction(ctx: ActionContext, nodeId: strin
   const newTemplate = activeTree.templates.find(t => t.id === newTemplateId);
   if (!newTemplate) return;
 
-  const newData: Record<string, any> = {};
   const oldTemplate = activeTree.templates.find(t => t.id === originalNode.templateId);
-  if (oldTemplate) {
-    newTemplate.fields.forEach(newField => {
-      const oldField = oldTemplate.fields.find(f => f.name === newField.name);
-      if (oldField && originalNode.data[oldField.id] !== undefined) {
-        newData[newField.id] = originalNode.data[oldField.id];
-      }
-    });
-  }
+  const newData = mapDataToTemplate(oldTemplate, newTemplate, originalNode.data);
+  const newName = generateNodeName(newTemplate, newData);
 
-  const updates = { templateId: newTemplateId, data: newData };
+  const updates = { templateId: newTemplateId, data: newData, name: newName };
 
   const command: UpdateNodesCommand = {
     type: 'UPDATE_NODES',
-    payload: [{ nodeId, updates, originalData: { templateId: originalNode.templateId, data: originalNode.data } }],
+    payload: [{ nodeId, updates, originalData: { templateId: originalNode.templateId, data: originalNode.data, name: originalNode.name } }],
     execute: (draft: WritableDraft<TreeFile[]>) => {
       const tree = draft.find((t: TreeFile) => t.id === activeTreeId)?.tree;
       if (!tree) return;
@@ -527,11 +542,11 @@ export async function changeNodeTemplateAction(ctx: ActionContext, nodeId: strin
       await updateNodeInDb(nodeId, updates, timestamp);
     },
     undo: async (timestamp?: string) => {
-      const originalData = { templateId: originalNode.templateId, data: originalNode.data };
+      const originalData = { templateId: originalNode.templateId, data: originalNode.data, name: originalNode.name };
       await updateNodeInDb(nodeId, originalData, timestamp);
     },
     getUndoState: (draft: WritableDraft<TreeFile[]>, command: Command) => {
-      const originalData = { templateId: originalNode.templateId, data: originalNode.data };
+      const originalData = { templateId: originalNode.templateId, data: originalNode.data, name: originalNode.name };
       const tree = draft.find((t: TreeFile) => t.id === activeTreeId)?.tree;
       if (!tree) return;
       forEachInstance(tree, nodeId, (instance) => {
@@ -567,17 +582,10 @@ export async function changeMultipleNodesTemplateAction(
         const node = allNodesMap.get(nodeId);
         if (node) {
           const oldTemplate = activeTree.templates.find(t => t.id === node.templateId);
-          const newData: Record<string, any> = {};
-          if (oldTemplate) {
-            newTemplate.fields.forEach(newField => {
-              const oldField = oldTemplate.fields.find(f => f.name === newField.name);
-              if (oldField && node.data[oldField.id] !== undefined) {
-                newData[newField.id] = node.data[oldField.id];
-              }
-            });
-          }
+          const newData = mapDataToTemplate(oldTemplate, newTemplate, node.data);
           node.templateId = newTemplateId;
           node.data = newData;
+          node.name = generateNodeName(newTemplate, newData);
         }
       });
       treeToUpdate.tree = reconstructTree(Array.from(allNodesMap.values()));
@@ -590,7 +598,17 @@ export async function changeMultipleNodesTemplateAction(
   const nodeIds = Array.from(new Set(instanceIds.map(id => id.split('_')[0])));
 
   if (isCloneOrDescendant && nodeIds.some(id => isCloneOrDescendant(id, activeTree.tree))) {
-    const dbUpdates = nodeIds.map(id => ({ id, updates: { templateId: newTemplateId, data: {} } }));
+    const newTemplate = activeTree.templates.find(t => t.id === newTemplateId);
+    if (!newTemplate) return;
+    const dbUpdates = nodeIds.flatMap(id => {
+      const node = findNodeAndParent(id, activeTree.tree)?.node;
+      if (!node) return [];
+      const oldTemplate = activeTree.templates.find(t => t.id === node.templateId);
+      const newData = mapDataToTemplate(oldTemplate, newTemplate, node.data);
+      const newName = generateNodeName(newTemplate, newData);
+      return [{ id, updates: { templateId: newTemplateId, data: newData, name: newName } }];
+    });
+    if (dbUpdates.length === 0) return;
     await batchUpdateNodes(dbUpdates);
     if (reloadActiveTree) await reloadActiveTree();
     return;
@@ -606,20 +624,13 @@ export async function changeMultipleNodesTemplateAction(
     const newTemplate = activeTree.templates.find(t => t.id === newTemplateId);
     if (!newTemplate) return;
 
-    const newData: Record<string, any> = {};
     const oldTemplate = activeTree.templates.find(t => t.id === originalNode.templateId);
-    if (oldTemplate) {
-      newTemplate.fields.forEach(newField => {
-        const oldField = oldTemplate.fields.find(f => f.name === newField.name);
-        if (oldField && originalNode.data[oldField.id] !== undefined) {
-          newData[newField.id] = originalNode.data[oldField.id];
-        }
-      });
-    }
+    const newData = mapDataToTemplate(oldTemplate, newTemplate, originalNode.data);
+    const newName = generateNodeName(newTemplate, newData);
     updatesPayload.push({
       nodeId,
-      updates: { templateId: newTemplateId, data: newData },
-      originalData: { templateId: originalNode.templateId, data: originalNode.data },
+      updates: { templateId: newTemplateId, data: newData, name: newName },
+      originalData: { templateId: originalNode.templateId, data: originalNode.data, name: originalNode.name },
     });
   });
 

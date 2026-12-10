@@ -6,6 +6,7 @@ import { fullCycle, executeOn, undoOn, redoOn, assertConsistencyInvariant, known
 import {
   changeNodeTemplateAction,
   changeMultipleNodesTemplateAction,
+  mapDataToTemplate,
   moveNodesAction,
 } from '@/lib/node-actions';
 import { Template } from '@/lib/types';
@@ -226,20 +227,21 @@ describe('Change Template Actions', () => {
    * old and new templates share a field name, with data in that field.
    * Fake DB must preserve the same-named field value, but currently writes data as {}.
    */
-  knownBug(
-    'KNOWN BUG: changeMultipleNodesTemplateAction on a clone: preserves same-named field data in fake DB',
-    /same-named field data preserved.*expected undefined to be 'Val C'/,
+  it(
+    'changeMultipleNodesTemplateAction on a clone: preserves same-named field data in fake DB',
     async () => {
       const startTree = getStartingTree();
       fakeDb.reset();
       fakeDb.seedFromNodes(startTree.tree, startTree.id, startTree.userId);
 
       const reloadActiveTree = vi.fn(async () => {});
-      const ctx = makeCtx(startTree, { reloadActiveTree });
+      const executeCommand = vi.fn(async () => {});
+      const ctx = makeCtx(startTree, { reloadActiveTree, executeCommand });
 
       await changeMultipleNodesTemplateAction(ctx, ['C_A'], 't-2');
 
-      expect(reloadActiveTree).toHaveBeenCalled();
+      expect(reloadActiveTree).toHaveBeenCalledTimes(1);
+      expect(executeCommand).not.toHaveBeenCalled();
       const record = fakeDb.records.get('C');
       expect(record, 'record C exists in fake db').toBeDefined();
       expect(record!.templateId, 'templateId was written').toBe('t-2');
@@ -424,5 +426,321 @@ describe('Change Template Actions', () => {
       expect(inst.templateId).toBe('t-2');
       expect(inst.data).toEqual({ 'f-common2': 'Val C' });
     }
+  });
+
+  it('changeMultipleNodesTemplateAction on mixed selection (one clone, one plain node) preserves same-named data in fake DB', async () => {
+    const startTree = getStartingTree();
+    fakeDb.reset();
+    fakeDb.seedFromNodes(startTree.tree, startTree.id, startTree.userId);
+
+    const reloadActiveTree = vi.fn(async () => {});
+    const ctx = makeCtx(startTree, { reloadActiveTree });
+
+    await changeMultipleNodesTemplateAction(ctx, ['C_A', 'A_root'], 't-2');
+
+    expect(reloadActiveTree).toHaveBeenCalledTimes(1);
+    expect(fakeDb.records.get('C')!.templateId).toBe('t-2');
+    expect(fakeDb.records.get('C')!.data['f-common2']).toBe('Val C');
+    expect(fakeDb.records.get('A')!.templateId).toBe('t-2');
+    expect(fakeDb.records.get('A')!.data['f-common2']).toBe('Val A');
+  });
+
+  it('changeNodeTemplateAction regenerates stored name from new template in memory (all clone instances) and fake DB, and restores on undo/redo', async () => {
+    const tOld = {
+      id: 't-old',
+      name: 'Old',
+      nameTemplate: 'Old: {Common}',
+      fields: [{ id: 'f-old', name: 'Common', type: 'text' as const }],
+      conditionalRules: [],
+    };
+    const tNew = {
+      id: 't-new',
+      name: 'New',
+      nameTemplate: 'New: {Common}',
+      fields: [{ id: 'f-new', name: 'Common', type: 'text' as const }],
+      conditionalRules: [],
+    };
+    const startTree = makeTree(
+      [
+        {
+          id: 'A',
+          name: 'Old: Val A',
+          templateId: 't-old',
+          data: { 'f-old': 'Val A' },
+          children: [
+            {
+              id: 'C',
+              name: 'Old: Val C',
+              templateId: 't-old',
+              parentIds: ['A', 'B'],
+              order: [0, 0],
+              data: { 'f-old': 'Val C' },
+            },
+          ],
+        },
+        {
+          id: 'B',
+          name: 'Old: Val B',
+          templateId: 't-old',
+          data: { 'f-old': 'Val B' },
+          children: [
+            {
+              id: 'C',
+              name: 'Old: Val C',
+              templateId: 't-old',
+              parentIds: ['A', 'B'],
+              order: [0, 0],
+              data: { 'f-old': 'Val C' },
+            },
+          ],
+        },
+      ],
+      'tree-1',
+      'user-1',
+      'Name Test Tree',
+      [tOld, tNew]
+    );
+
+    const { memoryTree, command } = await fullCycle(startTree, async (ctx) => {
+      await changeNodeTemplateAction(ctx, 'C', 't-new');
+    });
+    expect(memoryTree.tree.find((n) => n.id === 'A')!.children.find((c) => c.id === 'C')!.name).toBe('New: Val C');
+    expect(memoryTree.tree.find((n) => n.id === 'B')!.children.find((c) => c.id === 'C')!.name).toBe('New: Val C');
+    expect(fakeDb.records.get('C')!.name).toBe('New: Val C');
+    assertConsistencyInvariant(memoryTree);
+
+    const undone = (await undoOn([memoryTree], command)).find((t) => t.id === startTree.id)!;
+    expect(undone.tree.find((n) => n.id === 'A')!.children.find((c) => c.id === 'C')!.name).toBe('Old: Val C');
+    expect(undone.tree.find((n) => n.id === 'B')!.children.find((c) => c.id === 'C')!.name).toBe('Old: Val C');
+    expect(fakeDb.records.get('C')!.name).toBe('Old: Val C');
+    assertConsistencyInvariant(undone);
+
+    const redone = (await redoOn([undone], command)).find((t) => t.id === startTree.id)!;
+    expect(redone.tree.find((n) => n.id === 'A')!.children.find((c) => c.id === 'C')!.name).toBe('New: Val C');
+    expect(fakeDb.records.get('C')!.name).toBe('New: Val C');
+    assertConsistencyInvariant(redone);
+  });
+
+  it('changeMultipleNodesTemplateAction normal multi-selection regenerates stored name in memory and fake DB, and restores on undo', async () => {
+    const tOld = {
+      id: 't-old',
+      name: 'Old',
+      nameTemplate: 'Old: {Common}',
+      fields: [{ id: 'f-old', name: 'Common', type: 'text' as const }],
+      conditionalRules: [],
+    };
+    const tNew = {
+      id: 't-new',
+      name: 'New',
+      nameTemplate: 'New: {Common}',
+      fields: [{ id: 'f-new', name: 'Common', type: 'text' as const }],
+      conditionalRules: [],
+    };
+    const startTree = makeTree(
+      [
+        { id: 'A', name: 'Old: Val A', templateId: 't-old', data: { 'f-old': 'Val A' } },
+        { id: 'D', name: 'Old: Val D', templateId: 't-old', data: { 'f-old': 'Val D' } },
+      ],
+      'tree-1',
+      'user-1',
+      'Name Test Tree',
+      [tOld, tNew]
+    );
+
+    const { memoryTree, command } = await fullCycle(startTree, async (ctx) => {
+      await changeMultipleNodesTemplateAction(ctx, ['A_root', 'D_root'], 't-new');
+    });
+    expect(memoryTree.tree.find((n) => n.id === 'A')!.name).toBe('New: Val A');
+    expect(memoryTree.tree.find((n) => n.id === 'D')!.name).toBe('New: Val D');
+    expect(fakeDb.records.get('A')!.name).toBe('New: Val A');
+    expect(fakeDb.records.get('D')!.name).toBe('New: Val D');
+    assertConsistencyInvariant(memoryTree);
+
+    const undone = (await undoOn([memoryTree], command)).find((t) => t.id === startTree.id)!;
+    expect(undone.tree.find((n) => n.id === 'A')!.name).toBe('Old: Val A');
+    expect(undone.tree.find((n) => n.id === 'D')!.name).toBe('Old: Val D');
+    assertConsistencyInvariant(undone);
+  });
+
+  it('changeMultipleNodesTemplateAction clone branch regenerates stored name in fake DB payload', async () => {
+    const tOld = {
+      id: 't-old',
+      name: 'Old',
+      nameTemplate: 'Old: {Common}',
+      fields: [{ id: 'f-old', name: 'Common', type: 'text' as const }],
+      conditionalRules: [],
+    };
+    const tNew = {
+      id: 't-new',
+      name: 'New',
+      nameTemplate: 'New: {Common}',
+      fields: [{ id: 'f-new', name: 'Common', type: 'text' as const }],
+      conditionalRules: [],
+    };
+    const startTree = makeTree(
+      [
+        {
+          id: 'A',
+          name: 'Old: Val A',
+          templateId: 't-old',
+          data: { 'f-old': 'Val A' },
+          children: [
+            { id: 'C', name: 'Old: Val C', templateId: 't-old', parentIds: ['A', 'B'], order: [0, 0], data: { 'f-old': 'Val C' } },
+          ],
+        },
+        {
+          id: 'B',
+          name: 'Old: Val B',
+          templateId: 't-old',
+          data: { 'f-old': 'Val B' },
+          children: [
+            { id: 'C', name: 'Old: Val C', templateId: 't-old', parentIds: ['A', 'B'], order: [0, 0], data: { 'f-old': 'Val C' } },
+          ],
+        },
+      ],
+      'tree-1',
+      'user-1',
+      'Name Test Tree',
+      [tOld, tNew]
+    );
+    fakeDb.reset();
+    fakeDb.seedFromNodes(startTree.tree, startTree.id, startTree.userId);
+    const reloadActiveTree = vi.fn(async () => {});
+    const ctx = makeCtx(startTree, { reloadActiveTree });
+
+    await changeMultipleNodesTemplateAction(ctx, ['C_A'], 't-new');
+    expect(fakeDb.records.get('C')!.name).toBe('New: Val C');
+  });
+
+  it('changeMultipleNodesTemplateAction anonymous branch regenerates stored name for plain node and all clone instances', async () => {
+    const tOld = {
+      id: 't-old',
+      name: 'Old',
+      nameTemplate: 'Old: {Common}',
+      fields: [{ id: 'f-old', name: 'Common', type: 'text' as const }],
+      conditionalRules: [],
+    };
+    const tNew = {
+      id: 't-new',
+      name: 'New',
+      nameTemplate: 'New: {Common}',
+      fields: [{ id: 'f-new', name: 'Common', type: 'text' as const }],
+      conditionalRules: [],
+    };
+    const startTree = makeTree(
+      [
+        {
+          id: 'A',
+          name: 'Old: Val A',
+          templateId: 't-old',
+          data: { 'f-old': 'Val A' },
+          children: [
+            { id: 'C', name: 'Old: Val C', templateId: 't-old', parentIds: ['A', 'B'], order: [0, 0], data: { 'f-old': 'Val C' } },
+          ],
+        },
+        {
+          id: 'B',
+          name: 'Old: Val B',
+          templateId: 't-old',
+          data: { 'f-old': 'Val B' },
+          children: [
+            { id: 'C', name: 'Old: Val C', templateId: 't-old', parentIds: ['A', 'B'], order: [0, 0], data: { 'f-old': 'Val C' } },
+          ],
+        },
+      ],
+      'tree-1',
+      'user-1',
+      'Name Test Tree',
+      [tOld, tNew]
+    );
+
+    let capturedCmd: any;
+    const ctx = makeCtx(startTree, {
+      currentUser: null,
+      reloadActiveTree: async () => {},
+      executeCommand: vi.fn(async (cmd) => {
+        capturedCmd = cmd;
+      }),
+    });
+    await changeMultipleNodesTemplateAction(ctx, ['A_root', 'C_A'], 't-new');
+    expect(capturedCmd).toBeDefined();
+    const [memoryTree] = await executeOn([startTree], capturedCmd);
+
+    expect(memoryTree.tree.find((n) => n.id === 'A')!.name).toBe('New: Val A');
+    expect(memoryTree.tree.find((n) => n.id === 'A')!.children.find((c) => c.id === 'C')!.name).toBe('New: Val C');
+    expect(memoryTree.tree.find((n) => n.id === 'B')!.children.find((c) => c.id === 'C')!.name).toBe('New: Val C');
+  });
+
+  it('changeMultipleNodesTemplateAction clone branch skips ids missing from the in-memory tree', async () => {
+    const startTree = getStartingTree();
+    fakeDb.reset();
+    fakeDb.seedFromNodes(startTree.tree, startTree.id, startTree.userId);
+    // Seed a real DB record for 'MISSING' that is NOT in startTree.tree
+    fakeDb.records.set('MISSING', {
+      id: 'MISSING',
+      name: 'Keep Me',
+      templateId: 't-1',
+      data: { 'f-common': 'Keep Data' },
+      isStarred: false,
+      userId: startTree.userId,
+      treeId: startTree.id,
+      parentIds: ['root'],
+      order: [99],
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    });
+
+    const reloadActiveTree = vi.fn(async () => {});
+    const ctx = makeCtx(startTree, { reloadActiveTree });
+
+    await changeMultipleNodesTemplateAction(ctx, ['C_A', 'MISSING_root'], 't-2');
+
+    const batchCalls = fakeDb.calls.filter((c) => c.method === 'batchUpdateNodes');
+    expect(batchCalls).toHaveLength(1);
+    const sentIds = (batchCalls[0].args[0] as Array<{ id: string }>).map((u) => u.id);
+    expect(sentIds).toEqual(['C']);
+    expect(fakeDb.records.get('MISSING')!.templateId).toBe('t-1');
+    expect(fakeDb.records.get('MISSING')!.name).toBe('Keep Me');
+    expect(fakeDb.records.get('MISSING')!.data).toEqual({ 'f-common': 'Keep Data' });
+  });
+});
+
+describe('mapDataToTemplate', () => {
+  const makeTpl = (id: string, fields: Array<{ id: string; name: string; type: any }>) => ({
+    id,
+    name: id,
+    fields,
+    conditionalRules: [],
+  });
+
+  it('copies same-named fields when types are equal or both text-like, drops incompatible types, and keeps same exotic type', () => {
+    const oldTpl = makeTpl('old', [
+      { id: 'o1', name: 'Title', type: 'text' },
+      { id: 'o2', name: 'Notes', type: 'textarea' },
+      { id: 'o3', name: 'Status', type: 'dropdown' },
+      { id: 'o4', name: 'Board', type: 'kanban' },
+      { id: 'o5', name: 'Schedule', type: 'calendar' },
+    ]);
+    const newTpl = makeTpl('new', [
+      { id: 'n1', name: 'Title', type: 'textarea' }, // text -> textarea (text-like)
+      { id: 'n2', name: 'Notes', type: 'dynamic-dropdown' }, // textarea -> dynamic-dropdown (text-like)
+      { id: 'n3', name: 'Status', type: 'kanban' }, // dropdown -> kanban (incompatible!)
+      { id: 'n4', name: 'Board', type: 'kanban' }, // kanban -> kanban (same exotic type)
+      { id: 'n5', name: 'Schedule', type: 'text' }, // calendar -> text (incompatible!)
+    ]);
+
+    const mapped = mapDataToTemplate(oldTpl, newTpl, {
+      o1: 'Hello',
+      o2: 'Some notes',
+      o3: 'Open',
+      o4: { col: 'Todo' },
+      o5: '2026-01-01',
+    });
+
+    expect(mapped).toEqual({
+      n1: 'Hello',
+      n2: 'Some notes',
+      n4: { col: 'Todo' },
+    });
   });
 });

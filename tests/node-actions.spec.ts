@@ -1,4 +1,4 @@
-/**
+﻿/**
  * @fileoverview
  * Comprehensive node-actions E2E test.
  *
@@ -65,6 +65,7 @@ let nodeEpsilonId: string;
 let nodeZetaId: string;
 let nodeEtaId: string;
 let nodeZetaChildId: string;
+let nodeBetaCopyId: string;
 
 const BASE_URL = 'http://localhost:9002';
 
@@ -544,23 +545,154 @@ test.describe.serial('Node Actions (API-seeded tree)', () => {
 
   // =========================================================================
   // 8. Copy + Paste as sibling (single node: Beta)
-  //    Copy Beta, then paste it as sibling of Gamma
+  // Copy Beta, then paste it as sibling of Gamma.
+  //
+  // Verify:
+  // 1. The UI displays two Beta-Edited nodes.
+  // 2. The API contains two independent Beta-Edited nodes.
+  // 3. The copied node has a different ID from the original.
+  // 4. The copied node is attached to root.
+  // 5. Store the copy ID for verification in subsequent tests.
   // =========================================================================
   test('8. Copy and paste as sibling', async () => {
     const page = sharedPage;
     await gotoTree(page);
 
-    // Right-click Beta → Copy
+    // -----------------------------------------------------------------------
+    // 1. Verify the original Beta exists before copying
+    // -----------------------------------------------------------------------
+    const originalBetaCard = rootCard(page, nodeBetaId);
+
+    await expect(originalBetaCard).toBeVisible({
+      timeout: 10_000,
+    });
+
+    // -----------------------------------------------------------------------
+    // 2. Right-click Beta -> Copy
+    // -----------------------------------------------------------------------
     await rightClickNode(page, nodeBetaId);
-    await page.getByRole('menuitem', { name: /^Copy$/i }).click();
 
-    // Right-click Gamma → Paste → Paste as sibling
+    await page
+      .getByRole('menuitem', { name: /^Copy$/i })
+      .click();
+
+    // -----------------------------------------------------------------------
+    // 3. Right-click Gamma -> Paste -> Paste as sibling
+    // -----------------------------------------------------------------------
     await rightClickNode(page, nodeGammaId);
-    await page.getByRole('menuitem', { name: /^Paste$/i }).hover();
-    await page.getByRole('menuitem', { name: /Paste as sibling/i }).click();
 
-    // A copy of Beta-Edited should now appear next to Gamma
-    await expect(page.getByText('Beta-Edited', { exact: true })).toHaveCount(2, { timeout: 10_000 });
+    await page
+      .getByRole('menuitem', { name: /^Paste$/i })
+      .hover();
+
+    await page
+      .getByRole('menuitem', { name: /Paste as sibling/i })
+      .click();
+
+    // -----------------------------------------------------------------------
+    // 4. Verify two Beta-Edited nodes appear in the UI
+    // -----------------------------------------------------------------------
+    await expect(
+      page.getByText('Beta-Edited', { exact: true })
+    ).toHaveCount(2, {
+      timeout: 10_000,
+    });
+
+    // -----------------------------------------------------------------------
+    // 5. Verify the independent copy was persisted in the API
+    // -----------------------------------------------------------------------
+    await expect.poll(
+      async () => {
+        const res = await apiContext.get(
+          `/api/v1/trees/${treeId}/nodes?format=flat`
+        );
+
+        expect(res.status()).toBe(200);
+
+        const data = await res.json();
+
+        // Find Beta-Edited nodes with an ID different
+        // from the original Beta.
+        const betaCopies = data.nodes.filter(
+          (n: any) =>
+            n.data?.title === 'Beta-Edited' &&
+            n.id !== nodeBetaId
+        );
+
+        // Capture the independent copy ID
+        if (betaCopies.length === 1) {
+          nodeBetaCopyId = betaCopies[0].id;
+        }
+
+        return betaCopies.length;
+      },
+      {
+        message: 'Independent Beta-Edited copy must exist in API',
+        timeout: 15_000,
+        intervals: [300, 500, 1000],
+      }
+    ).toBe(1);
+
+    // -----------------------------------------------------------------------
+    // 6. Verify the copied node has a different ID
+    // -----------------------------------------------------------------------
+    expect(nodeBetaCopyId).toBeDefined();
+
+    expect(nodeBetaCopyId).not.toBe(nodeBetaId);
+
+    // -----------------------------------------------------------------------
+    // 7. Verify the copied node is attached to root
+    // -----------------------------------------------------------------------
+    const copyRes = await apiContext.get(
+      `/api/v1/trees/${treeId}/nodes?format=flat`
+    );
+
+    expect(copyRes.status()).toBe(200);
+
+    const copyData = await copyRes.json();
+
+    const betaCopy = copyData.nodes.find(
+      (n: any) => n.id === nodeBetaCopyId
+    );
+
+    expect(
+      betaCopy,
+      'Independent Beta-Edited copy must exist'
+    ).toBeDefined();
+
+    expect(betaCopy.parentIds).toContain('root');
+
+    // -----------------------------------------------------------------------
+    // 8. Verify the copied node is visible in the UI
+    // -----------------------------------------------------------------------
+    await expect(
+      rootCard(page, nodeBetaCopyId)
+    ).toBeVisible({
+      timeout: 10_000,
+    });
+
+    // -----------------------------------------------------------------------
+    // 9. Log IDs for debugging
+    // -----------------------------------------------------------------------
+    console.log('\n=== STEP 8: BETA COPY VERIFICATION ===');
+
+    console.log('Original Beta ID:', nodeBetaId);
+
+    console.log('Copied Beta ID:', nodeBetaCopyId);
+
+    console.log(
+      'Copied Beta parentIds:',
+      betaCopy.parentIds
+    );
+
+    console.log(
+      'Copied Beta order:',
+      betaCopy.order
+    );
+
+    console.log('Independent copy persisted successfully');
+
+    console.log('======================================\n');
   });
 
   // =========================================================================
