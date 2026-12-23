@@ -146,9 +146,8 @@ describe('Paste as Clone Actions', () => {
    * KNOWN BUG 3: paste-as-clone at root level, then undo: must not throw
    * (currently the null parent reaches removeParentFromNode and fails validation)
    */
-  knownBug(
-    'KNOWN BUG: paste-as-clone at root level, then undo: must not throw (null parent reaches removeParentFromNode and fails validation)',
-    /Invalid parentIdToRemove/,
+  it(
+    'paste-as-clone at root level, then undo: must not throw (null parent reaches removeParentFromNode and fails validation)',
     async () => {
       const startTree = getStartingTree();
       // Paste A1 as sibling of B (at root level)
@@ -156,11 +155,28 @@ describe('Paste as Clone Actions', () => {
         await pasteNodesAsClonesAction(ctx, 'B', 'sibling', ['A1'], null);
       });
 
-      // On undo, command.undo calls removeParentFromNode(u.nodeId, u.newParentId!)
-      // When newParentId is null, removeParentFromNode throws: "Invalid parentIdToRemove."
+      // On undo, command.undo calls removeParentFromNode(u.nodeId, u.newParentId)
       await undoOn([memoryTree], command);
     }
   );
+
+  it('paste-as-clone at root level, then undo: memory and fake DB equal original (root link removed, other parent stays, root siblings resequenced)', async () => {
+    const startTree = getStartingTree();
+    const originalDescribed = describeTree(startTree.tree);
+
+    const { memoryTree, command } = await fullCycle(startTree, async (ctx) => {
+      await pasteNodesAsClonesAction(ctx, 'B', 'sibling', ['A1'], null);
+    });
+
+    const undoneTrees = await undoOn([memoryTree], command);
+    const undoneTree = undoneTrees.find((t) => t.id === startTree.id)!;
+
+    expect(describeTree(undoneTree.tree)).toEqual(originalDescribed);
+    expect(fakeDb.records.get('A1')!.parentIds).toEqual(['A']);
+    expect(fakeDb.records.get('A')!.order).toEqual([0]);
+    expect(fakeDb.records.get('B')!.order).toEqual([1]);
+    assertConsistencyInvariant(undoneTree);
+  });
 
   /**
    * KNOWN BUG 8 (paste-as-clone version): paste-as-clone into its own descendant:

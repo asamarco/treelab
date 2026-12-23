@@ -1030,9 +1030,9 @@ export async function addParentToNode(nodeId: string, newParentId: string | null
     return newTimestamp;
 }
 
-export async function removeParentFromNode(nodeId: string, parentIdToRemove: string, timestamp?: string): Promise<string> {
+export async function removeParentFromNode(nodeId: string, parentIdToRemove: string | null, timestamp?: string): Promise<string> {
     assertId(nodeId, 'nodeId');
-    assertId(parentIdToRemove, 'parentIdToRemove');
+    if (parentIdToRemove) assertId(parentIdToRemove, 'parentIdToRemove');
 
     const session = await getSession();
     if (!session?.userId) throw new Error("Authentication required.");

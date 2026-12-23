@@ -137,31 +137,33 @@ describe('FakeDatabase contract tests', () => {
   });
 
   // ─────────────────────────────────────────────────────────────────────
-  // Test 4: removeParentFromNode throws for invalid parentId; control: valid removal works
+  // Test 4: removeParentFromNode unlinks 'root' for null, undefined, ''; throws for non-empty invalid id
   //
-  // data-service.ts line 1035-1036:
+  // data-service.ts line 1034-1035:
   //   assertId(nodeId, 'nodeId');
-  //   assertId(parentIdToRemove, 'parentIdToRemove');
-  // (assertId throws for null, undefined, and '')
+  //   if (parentIdToRemove) assertId(parentIdToRemove, 'parentIdToRemove');
   // ─────────────────────────────────────────────────────────────────────
-  it('removeParentFromNode throws for null, undefined and empty string parentId; control removes valid parent', async () => {
-    db.records.set('node-1', rec({ parentIds: ['P1', 'P2'], order: [0, 0] }));
+  it("removeParentFromNode unlinks 'root' for null, undefined and empty string; throws for non-empty invalid id", async () => {
+    db.records.set('node-1', rec({ parentIds: ['root', 'P1'], order: [0, 0] }));
+    await db.removeParentFromNode('node-1', null);
+    expect(db.records.get('node-1')!.parentIds).toEqual(['P1']);
+
+    db.records.set('node-2', rec({ id: 'node-2', parentIds: ['root', 'P1'], order: [0, 0] }));
+    await db.removeParentFromNode('node-2', undefined as any);
+    expect(db.records.get('node-2')!.parentIds).toEqual(['P1']);
+
+    db.records.set('node-3', rec({ id: 'node-3', parentIds: ['root', 'P1'], order: [0, 0] }));
+    await db.removeParentFromNode('node-3', '');
+    expect(db.records.get('node-3')!.parentIds).toEqual(['P1']);
 
     await expect(
-      db.removeParentFromNode('node-1', null as any)
-    ).rejects.toThrow();
-
-    await expect(
-      db.removeParentFromNode('node-1', undefined as any)
-    ).rejects.toThrow();
-
-    await expect(
-      db.removeParentFromNode('node-1', '')
-    ).rejects.toThrow();
+      db.removeParentFromNode('node-1', 123 as any)
+    ).rejects.toThrow(/Invalid parentIdToRemove/);
 
     // Control: removing a valid parent succeeds
-    await db.removeParentFromNode('node-1', 'P1');
-    const stored = db.records.get('node-1')!;
+    db.records.set('node-4', rec({ id: 'node-4', parentIds: ['P1', 'P2'], order: [0, 0] }));
+    await db.removeParentFromNode('node-4', 'P1');
+    const stored = db.records.get('node-4')!;
     expect(stored.parentIds).toEqual(['P2']);
     expect(stored.order).toHaveLength(1);
   });

@@ -464,16 +464,12 @@ export class FakeDatabase {
 
   public async removeParentFromNode(
     nodeId: string,
-    parentIdToRemove: string,
+    parentIdToRemove: string | null,
     timestamp?: string
   ): Promise<string> {
     return this._track('removeParentFromNode', [nodeId, parentIdToRemove, timestamp], async () => {
-      // In real data-service.ts:
-      // assertId(nodeId, 'nodeId');
-      // assertId(parentIdToRemove, 'parentIdToRemove');
-      // Calling with null/undefined/'' THROWS because assertId expects non-empty string!
       assertId(nodeId, 'nodeId');
-      assertId(parentIdToRemove, 'parentIdToRemove');
+      if (parentIdToRemove) assertId(parentIdToRemove, 'parentIdToRemove');
       this.requireAuth();
 
       const node = this.records.get(nodeId);

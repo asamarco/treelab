@@ -1286,7 +1286,7 @@ export async function pasteNodesAsClonesAction(
       await Promise.all(updates.map(u => addParentToNode(u.nodeId, u.newParentId, u.newOrder, timestamp)));
     },
     undo: async (timestamp?: string) => {
-      await Promise.all(updates.map(u => removeParentFromNode(u.nodeId, u.newParentId!, timestamp)));
+      await Promise.all(updates.map(u => removeParentFromNode(u.nodeId, u.newParentId, timestamp)));
     },
     getUndoState: (draft: WritableDraft<TreeFile[]>, cmd: Command) => {
       const tree = draft.find((t: TreeFile) => t.id === activeTreeId);
