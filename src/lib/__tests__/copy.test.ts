@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { makeTree, describeTree, flatPlacements, assertInstancesConsistent } from './fixtures';
 import { fakeDb } from './fake-db';
-import { fullCycle, executeOn, undoOn, redoOn, assertConsistencyInvariant } from './harness';
+import { fullCycle, executeOn, undoOn, redoOn, assertConsistencyInvariant, knownBug } from './harness';
 import { copyNodesAction } from '@/lib/node-actions';
 
 describe('Copy then Paste Actions', () => {
@@ -163,4 +163,40 @@ describe('Copy then Paste Actions', () => {
     const redoneTree = redoneTrees.find((t) => t.id === startTree.id)!;
     expect(flatPlacements(redoneTree.tree)).toEqual(flatPlacements(memoryTree.tree));
   });
+
+  it(
+    'copy + paste of 3 nodes as siblings of a node with 2 following siblings shifts following siblings by 3 in memory and DB, and undo/redo round-trips',
+    async () => {
+      const startTree = makeTree([
+        { id: 'S1', order: [0] },
+        { id: 'S2', order: [1] },
+        { id: 'S3', order: [2] },
+        { id: 'T', order: [3] },
+        { id: 'F1', order: [4] },
+        { id: 'F2', order: [5] },
+      ]);
+      const s1 = startTree.tree.find((n) => n.id === 'S1')!;
+      const s2 = startTree.tree.find((n) => n.id === 'S2')!;
+      const s3 = startTree.tree.find((n) => n.id === 'S3')!;
+
+      const { memoryTree, command } = await fullCycle(
+        startTree,
+        async (ctx) => {
+          await copyNodesAction(ctx, 'T', 'sibling', null, [s1, s2, s3]);
+        },
+        { clipboard: { nodes: [s1, s2, s3], operation: 'copy' } }
+      );
+
+      expect(flatPlacements(memoryTree.tree)).toEqual(fakeDb.dbPlacements());
+      assertConsistencyInvariant(memoryTree);
+
+      const undoneTree = (await undoOn([memoryTree], command)).find((t) => t.id === startTree.id)!;
+      expect(flatPlacements(undoneTree.tree)).toEqual(flatPlacements(startTree.tree));
+      assertConsistencyInvariant(undoneTree);
+
+      const redoneTree = (await redoOn([undoneTree], command)).find((t) => t.id === startTree.id)!;
+      expect(flatPlacements(redoneTree.tree)).toEqual(flatPlacements(memoryTree.tree));
+      assertConsistencyInvariant(redoneTree);
+    }
+  );
 });

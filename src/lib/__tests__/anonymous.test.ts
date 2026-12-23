@@ -333,22 +333,20 @@ describe('Anonymous Mode', () => {
    * KNOWN BUG 6: anonymous user pasting as clone with 'sibling':
    * no server call must be made (currently reorderSiblingsForAdd is called before the command exists).
    */
-  knownBug(
-    "KNOWN BUG: anonymous user pasting as clone with 'sibling': no server call must be made",
-    /Authentication required/,
+  it(
+    "anonymous user pasting as clone with 'sibling': no server call must be made",
     async () => {
       fakeDb.sessionUserId = null; // No auth in DB!
-      const tree = getStartingTree();
+      const tree = makeTree([
+        { id: 'A', order: [0], children: [{ id: 'A1', order: [0] }] },
+        { id: 'B', order: [1] },
+      ]);
       const ctx = makeCtx(tree, { currentUser: null });
 
-      // In pasteNodesAsClonesAction (line 1393):
-      // if position === 'sibling', it calls:
-      // await reorderSiblingsForAdd(activeTree.id, newParentId, newOrder);
-      // BEFORE executeCommand!
-      // For anonymous users, reorderSiblingsForAdd throws "Authentication required."
-      await pasteNodesAsClonesAction(ctx, 'B', 'sibling', ['A'], null);
+      await pasteNodesAsClonesAction(ctx, 'B', 'sibling', ['A1'], null);
 
       expect(ctx.capturedCommands.length).toBe(1);
+      expect(fakeDb.calls).toHaveLength(0);
     }
   );
 

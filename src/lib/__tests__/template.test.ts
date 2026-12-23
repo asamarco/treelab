@@ -695,13 +695,13 @@ describe('Change Template Actions', () => {
 
     await changeMultipleNodesTemplateAction(ctx, ['C_A', 'MISSING_root'], 't-2');
 
+    expect.soft(fakeDb.records.get('MISSING')!.data).toEqual({ 'f-common': 'Keep Data' });
+    expect.soft(fakeDb.records.get('MISSING')!.templateId).toBe('t-1');
+    expect.soft(fakeDb.records.get('MISSING')!.name).toBe('Keep Me');
     const batchCalls = fakeDb.calls.filter((c) => c.method === 'batchUpdateNodes');
     expect(batchCalls).toHaveLength(1);
     const sentIds = (batchCalls[0].args[0] as Array<{ id: string }>).map((u) => u.id);
-    expect(sentIds).toEqual(['C']);
-    expect(fakeDb.records.get('MISSING')!.templateId).toBe('t-1');
-    expect(fakeDb.records.get('MISSING')!.name).toBe('Keep Me');
-    expect(fakeDb.records.get('MISSING')!.data).toEqual({ 'f-common': 'Keep Data' });
+    expect.soft(sentIds).toEqual(['C']);
   });
 });
 

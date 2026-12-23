@@ -46,8 +46,8 @@ vi.mock('@/lib/data-service', () => {
     batchDeleteNodes: vi.fn((deletions: any[], timestamp?: string) =>
       fakeDb.batchDeleteNodes(deletions, timestamp)
     ),
-    reorderSiblingsForAdd: vi.fn((treeId: string, parentId: string | null, order: number, timestamp?: string) =>
-      fakeDb.reorderSiblingsForAdd(treeId, parentId, order, timestamp)
+    reorderSiblingsForAdd: vi.fn((treeId: string, parentId: string | null, order: number, timestamp?: string, count?: number) =>
+      fakeDb.reorderSiblingsForAdd(treeId, parentId, order, timestamp, count)
     ),
     batchCreateNodes: vi.fn((nodes: any[], timestamp?: string) =>
       fakeDb.batchCreateNodes(nodes, timestamp)

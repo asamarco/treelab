@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { makeTree, describeTree, flatPlacements, assertInstancesConsistent, reachableIds } from './fixtures';
 import { fakeDb } from './fake-db';
+import { makeCtx } from './ctx';
 import { fullCycle, executeOn, undoOn, redoOn, assertConsistencyInvariant, knownBug } from './harness';
 import { pasteNodesAsClonesAction } from '@/lib/node-actions';
 
@@ -116,29 +117,22 @@ describe('Paste as Clone Actions', () => {
    * During undo (pasteNodesAsClonesAction getUndoState / undo):
    * removeParentFromNode removes the parent link entirely!
    */
-  knownBug(
-    'KNOWN BUG: paste-as-clone under the parent that already contains the node, then undo: the original keeps its link to that parent in both memory and db',
-    /db parentIds: expected \[\s*\] to deeply equal \[ 'A' \]/,
+  it(
+    'paste-as-clone under the parent that already contains the node, then undo: the original keeps its link to that parent in both memory and db',
     async () => {
       const startTree = getStartingTree();
-      const { memoryTree, command } = await fullCycle(startTree, async (ctx) => {
-        // Paste A1 under A again
-        await pasteNodesAsClonesAction(ctx, 'A', 'child', ['A1'], null);
-      });
+      fakeDb.reset();
+      fakeDb.seedFromNodes(startTree.tree, startTree.id, startTree.userId);
+      const ctx = makeCtx(startTree);
 
-      // Undo the action
-      const undoneTrees = await undoOn([memoryTree], command);
-      const undoneTree = undoneTrees.find((t) => t.id === startTree.id)!;
+      // Paste A1 under A again (no-op)
+      await pasteNodesAsClonesAction(ctx, 'A', 'child', ['A1'], null);
 
-      // In correct behavior, A1 must still have A as its parent in both memory and db!
-      const a1Node = undoneTree.tree.find((n) => n.id === 'A')?.children.find((c) => c.id === 'A1');
-      const memoryParentIds = a1Node?.parentIds || [];
-      const dbParentIds = fakeDb.records.get('A1')?.parentIds || [];
-
-      expect(memoryParentIds, 'memory parentIds').toEqual(['A']);
-      expect(dbParentIds, 'db parentIds').toEqual(['A']);
-
-      assertConsistencyInvariant(undoneTree);
+      expect(ctx.capturedCommands).toHaveLength(0);
+      const a1Node = startTree.tree.find((n) => n.id === 'A')?.children.find((c) => c.id === 'A1');
+      expect(a1Node?.parentIds, 'memory parentIds').toEqual(['A']);
+      expect(fakeDb.records.get('A1')?.parentIds, 'db parentIds').toEqual(['A']);
+      assertConsistencyInvariant(startTree);
     }
   );
 
@@ -294,19 +288,256 @@ describe('Paste as Clone Actions', () => {
    * memory parentIds after paste: ['A', 'A']
    * db parentIds after paste: ['A']
    */
-  knownBug(
-    'KNOWN BUG: paste clone under own parent without undo: memory parentIds equals db parentIds',
-    /memory parentIds after paste: expected \[ 'A', 'A' \] to deeply equal \[ 'A' \]/,
+  it(
+    'paste clone under own parent without undo: memory parentIds equals db parentIds',
     async () => {
       const startTree = getStartingTree();
-      const { memoryTree } = await fullCycle(startTree, async (ctx) => {
-        await pasteNodesAsClonesAction(ctx, 'A', 'child', ['A1'], null);
-      });
+      fakeDb.reset();
+      fakeDb.seedFromNodes(startTree.tree, startTree.id, startTree.userId);
+      const ctx = makeCtx(startTree);
 
-      const a1InMemory = memoryTree.tree.find((n) => n.id === 'A')?.children.find((c) => c.id === 'A1');
+      await pasteNodesAsClonesAction(ctx, 'A', 'child', ['A1'], null);
+
+      const a1InMemory = startTree.tree.find((n) => n.id === 'A')?.children.find((c) => c.id === 'A1');
       const a1InDb = fakeDb.records.get('A1');
 
       expect(a1InMemory?.parentIds, 'memory parentIds after paste').toEqual(a1InDb?.parentIds);
+      expect(a1InMemory?.parentIds).toEqual(['A']);
+    }
+  );
+
+  it('paste-as-clone as sibling when node is already a child of that parent (and root analogue): no-op preserves memory and DB', async () => {
+    const startTree = getStartingTree();
+    fakeDb.reset();
+    fakeDb.seedFromNodes(startTree.tree, startTree.id, startTree.userId);
+    const ctx = makeCtx(startTree);
+
+    // A1 is already under A; pasting A1 as sibling of A1 under A is a no-op
+    await pasteNodesAsClonesAction(ctx, 'A1', 'sibling', ['A1'], 'A');
+    expect(ctx.capturedCommands).toHaveLength(0);
+    expect(fakeDb.records.get('A1')!.parentIds).toEqual(['A']);
+
+    // Root-level analogue: A is already at root; pasting A as sibling of B at root is a no-op
+    await pasteNodesAsClonesAction(ctx, 'B', 'sibling', ['A'], null);
+    expect(ctx.capturedCommands).toHaveLength(0);
+    expect(fakeDb.records.get('A')!.parentIds).toEqual(['root']);
+    assertConsistencyInvariant(startTree);
+  });
+
+  it('sibling paste where following siblings must shift: contiguous orders after post, undo, and redo', async () => {
+    const startTree = getStartingTree();
+    const { memoryTree, command } = await fullCycle(startTree, async (ctx) => {
+      // Paste A1 as sibling of A (at root, order 1; B must shift from 1 to 2)
+      await pasteNodesAsClonesAction(ctx, 'A', 'sibling', ['A1'], null);
+    });
+
+    assertInstancesConsistent(memoryTree.tree);
+    expect(memoryTree.tree.map((n) => n.id)).toEqual(['A', 'A1', 'B']);
+    expect(memoryTree.tree.map((n) => n.order[n.parentIds.indexOf('root')])).toEqual([0, 1, 2]);
+    assertConsistencyInvariant(memoryTree);
+
+    const undoneTree = (await undoOn([memoryTree], command)).find((t) => t.id === startTree.id)!;
+    assertInstancesConsistent(undoneTree.tree);
+    expect(undoneTree.tree.map((n) => n.id)).toEqual(['A', 'B']);
+    expect(undoneTree.tree.map((n) => n.order[0])).toEqual([0, 1]);
+    assertConsistencyInvariant(undoneTree);
+
+    const redoneTree = (await redoOn([undoneTree], command)).find((t) => t.id === startTree.id)!;
+    assertInstancesConsistent(redoneTree.tree);
+    expect(redoneTree.tree.map((n) => n.id)).toEqual(['A', 'A1', 'B']);
+    assertConsistencyInvariant(redoneTree);
+  });
+
+  it('several nodes pasted as siblings at once: selection order preserved, no duplicate parent entries', async () => {
+    const startTree = makeTree([
+      { id: 'A', order: [0], children: [{ id: 'A1', order: [0] }, { id: 'A2', order: [1] }] },
+      { id: 'B', order: [1] },
+    ]);
+
+    const { memoryTree, command } = await fullCycle(startTree, async (ctx) => {
+      // Paste A2 then A1 (selection order) as siblings of B (at the end)
+      await pasteNodesAsClonesAction(ctx, 'B', 'sibling', ['A2', 'A1'], null);
+    });
+
+    assertInstancesConsistent(memoryTree.tree);
+    expect(memoryTree.tree.map((n) => n.id)).toEqual(['A', 'B', 'A2', 'A1']);
+    expect(fakeDb.records.get('A2')!.parentIds).toEqual(['A', 'root']);
+    expect(fakeDb.records.get('A1')!.parentIds).toEqual(['A', 'root']);
+    assertConsistencyInvariant(memoryTree);
+
+    const undoneTree = (await undoOn([memoryTree], command)).find((t) => t.id === startTree.id)!;
+    assertInstancesConsistent(undoneTree.tree);
+    expect(undoneTree.tree.map((n) => n.id)).toEqual(['A', 'B']);
+    assertConsistencyInvariant(undoneTree);
+  });
+
+  it('clone of a node that already has two instances: all instances get the new parent in memory', async () => {
+    const startTree = makeTree([
+      {
+        id: 'A',
+        order: [0],
+        children: [{ id: 'C', parentIds: ['A', 'B'], order: [0, 0] }],
+      },
+      {
+        id: 'B',
+        order: [1],
+        children: [{ id: 'C', parentIds: ['A', 'B'], order: [0, 0] }],
+      },
+      { id: 'D', order: [2] },
+    ]);
+
+    const { memoryTree, command } = await fullCycle(startTree, async (ctx) => {
+      await pasteNodesAsClonesAction(ctx, 'D', 'child', ['C'], null);
+    });
+
+    assertInstancesConsistent(memoryTree.tree);
+    const cUnderA = memoryTree.tree.find((n) => n.id === 'A')!.children.find((c) => c.id === 'C')!;
+    const cUnderB = memoryTree.tree.find((n) => n.id === 'B')!.children.find((c) => c.id === 'C')!;
+    const cUnderD = memoryTree.tree.find((n) => n.id === 'D')!.children.find((c) => c.id === 'C')!;
+    expect(cUnderA.parentIds).toEqual(['A', 'B', 'D']);
+    expect(cUnderB.parentIds).toEqual(['A', 'B', 'D']);
+    expect(cUnderD.parentIds).toEqual(['A', 'B', 'D']);
+    assertConsistencyInvariant(memoryTree);
+
+    const undoneTree = (await undoOn([memoryTree], command)).find((t) => t.id === startTree.id)!;
+    assertInstancesConsistent(undoneTree.tree);
+    expect(undoneTree.tree.find((n) => n.id === 'A')!.children.find((c) => c.id === 'C')!.parentIds).toEqual(['A', 'B']);
+    assertConsistencyInvariant(undoneTree);
+  });
+
+  it("child paste (as 'child') still appends at the end and undoes cleanly", async () => {
+    const startTree = makeTree([
+      { id: 'A', order: [0], children: [{ id: 'A1', order: [0] }] },
+      { id: 'B', order: [1], children: [{ id: 'B1', order: [0] }] },
+    ]);
+
+    const { memoryTree, command } = await fullCycle(startTree, async (ctx) => {
+      await pasteNodesAsClonesAction(ctx, 'B', 'child', ['A1'], null);
+    });
+
+    assertInstancesConsistent(memoryTree.tree);
+    const bChildren = memoryTree.tree.find((n) => n.id === 'B')!.children;
+    expect(bChildren.map((c) => c.id)).toEqual(['B1', 'A1']);
+    assertConsistencyInvariant(memoryTree);
+
+    const undoneTree = (await undoOn([memoryTree], command)).find((t) => t.id === startTree.id)!;
+    assertInstancesConsistent(undoneTree.tree);
+    expect(undoneTree.tree.find((n) => n.id === 'B')!.children.map((c) => c.id)).toEqual(['B1']);
+    assertConsistencyInvariant(undoneTree);
+  });
+
+  it(
+    'pasteNodesAsClonesAction with 3 nodes as sibling of a node with 2 following siblings shifts following siblings by 3 in memory and DB, and undo/redo round-trips',
+    async () => {
+      const startTree = makeTree([
+        {
+          id: 'Src',
+          order: [0],
+          children: [
+            { id: 'S1', order: [0] },
+            { id: 'S2', order: [1] },
+            { id: 'S3', order: [2] },
+          ],
+        },
+        { id: 'T', order: [1] },
+        { id: 'F1', order: [2] },
+        { id: 'F2', order: [3] },
+      ]);
+
+      const { memoryTree, command } = await fullCycle(startTree, async (ctx) => {
+        await pasteNodesAsClonesAction(ctx, 'T', 'sibling', ['S1', 'S2', 'S3'], null);
+      });
+
+      expect(flatPlacements(memoryTree.tree)).toEqual(fakeDb.dbPlacements());
+      assertConsistencyInvariant(memoryTree);
+
+      const undoneTree = (await undoOn([memoryTree], command)).find((t) => t.id === startTree.id)!;
+      expect(flatPlacements(undoneTree.tree)).toEqual(flatPlacements(startTree.tree));
+      assertConsistencyInvariant(undoneTree);
+
+      const redoneTree = (await redoOn([undoneTree], command)).find((t) => t.id === startTree.id)!;
+      expect(flatPlacements(redoneTree.tree)).toEqual(flatPlacements(memoryTree.tree));
+      assertConsistencyInvariant(redoneTree);
+    }
+  );
+
+  it('mixed selection (one already under target parent, one not) as sibling and child: only new node cloned, undo/redo round-trips', async () => {
+    const startTree = makeTree([
+      { id: 'A', order: [0], children: [{ id: 'A1', order: [0] }] },
+      { id: 'B', order: [1], children: [{ id: 'B1', order: [0] }] },
+    ]);
+
+    // Paste ['A1', 'B1'] as sibling of A1 under A (A1 is already under A, B1 is not)
+    const { memoryTree: mSib, command: cmdSib } = await fullCycle(startTree, async (ctx) => {
+      await pasteNodesAsClonesAction(ctx, 'A1', 'sibling', ['A1', 'B1'], 'A');
+    });
+    expect(mSib.tree.find((n) => n.id === 'A')!.children.map((c) => c.id)).toEqual(['A1', 'B1']);
+    expect(fakeDb.records.get('A1')!.parentIds).toEqual(['A']);
+    expect(fakeDb.records.get('B1')!.parentIds).toEqual(['B', 'A']);
+    assertConsistencyInvariant(mSib);
+
+    const undoneSib = (await undoOn([mSib], cmdSib)).find((t) => t.id === startTree.id)!;
+    expect(flatPlacements(undoneSib.tree)).toEqual(flatPlacements(startTree.tree));
+    assertConsistencyInvariant(undoneSib);
+
+    const redoneSib = (await redoOn([undoneSib], cmdSib)).find((t) => t.id === startTree.id)!;
+    expect(flatPlacements(redoneSib.tree)).toEqual(flatPlacements(mSib.tree));
+    assertConsistencyInvariant(redoneSib);
+
+    // Paste ['A1', 'B1'] as child of A
+    const { memoryTree: mChild, command: cmdChild } = await fullCycle(startTree, async (ctx) => {
+      await pasteNodesAsClonesAction(ctx, 'A', 'child', ['A1', 'B1'], null);
+    });
+    expect(mChild.tree.find((n) => n.id === 'A')!.children.map((c) => c.id)).toEqual(['A1', 'B1']);
+    expect(fakeDb.records.get('A1')!.parentIds).toEqual(['A']);
+    expect(fakeDb.records.get('B1')!.parentIds).toEqual(['B', 'A']);
+    assertConsistencyInvariant(mChild);
+
+    const undoneChild = (await undoOn([mChild], cmdChild)).find((t) => t.id === startTree.id)!;
+    expect(flatPlacements(undoneChild.tree)).toEqual(flatPlacements(startTree.tree));
+    assertConsistencyInvariant(undoneChild);
+
+    const redoneChild = (await redoOn([undoneChild], cmdChild)).find((t) => t.id === startTree.id)!;
+    expect(flatPlacements(redoneChild.tree)).toEqual(flatPlacements(mChild.tree));
+    assertConsistencyInvariant(redoneChild);
+  });
+
+  it.each([
+    { label: 'child alone', as: 'child' as const, ids: ['C', 'C'], expectedAfterOrder: [3] },
+    { label: 'child with another node', as: 'child' as const, ids: ['C', 'C', 'B1'], expectedAfterOrder: [3] },
+    { label: 'sibling alone', as: 'sibling' as const, ids: ['C', 'C'], expectedAfterOrder: [4] },
+    { label: 'sibling with another node', as: 'sibling' as const, ids: ['C', 'C', 'B1'], expectedAfterOrder: [5] },
+  ])(
+    'duplicate ids in nodeIdsToClone ($label): dedupes parent entry, DB call, and contiguous orders',
+    async ({ as, ids, expectedAfterOrder }) => {
+      const startTree = makeTree([
+        { id: 'A', order: [0], children: [{ id: 'C', parentIds: ['A', 'B'], order: [0, 0] }] },
+        { id: 'B', order: [1], children: [{ id: 'C', parentIds: ['A', 'B'], order: [0, 0] }, { id: 'B1', order: [1] }] },
+        { id: 'Target', order: [2], children: [{ id: 'T1', order: [0] }] },
+        { id: 'After', order: [3] },
+      ]);
+
+      const { memoryTree, command } = await fullCycle(startTree, async (ctx) => {
+        await pasteNodesAsClonesAction(ctx, 'Target', as, ids, null);
+      });
+
+      const targetParent = as === 'child' ? 'Target' : 'root';
+      const cInstance =
+        as === 'child'
+          ? memoryTree.tree.find((n) => n.id === 'Target')!.children.find((c) => c.id === 'C')!
+          : memoryTree.tree.find((n) => n.id === 'C')!;
+      expect.soft(cInstance.parentIds).toEqual(['A', 'B', targetParent]);
+
+      const addParentCalls = fakeDb.calls.filter((c) => c.method === 'addParentToNode' && c.args[0] === 'C');
+      expect.soft(addParentCalls).toHaveLength(1);
+      expect.soft(fakeDb.records.get('After')!.order).toEqual(expectedAfterOrder);
+      expect.soft(flatPlacements(memoryTree.tree)).toEqual(fakeDb.dbPlacements());
+
+      const undone = (await undoOn([memoryTree], command)).find((t) => t.id === startTree.id)!;
+      expect.soft(flatPlacements(undone.tree)).toEqual(flatPlacements(startTree.tree));
+
+      const redone = (await redoOn([undone], command)).find((t) => t.id === startTree.id)!;
+      expect.soft(flatPlacements(redone.tree)).toEqual(flatPlacements(memoryTree.tree));
     }
   );
 });

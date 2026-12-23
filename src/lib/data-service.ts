@@ -838,9 +838,12 @@ export async function batchDeleteNodes(deletions: { nodeId: string; parentIdToUn
 }
 
 
-export async function reorderSiblingsForAdd(treeId: string, parentId: string | null, order: number, timestamp?: string) {
+export async function reorderSiblingsForAdd(treeId: string, parentId: string | null, order: number, timestamp?: string, count: number = 1) {
     assertId(treeId, 'treeId');
     if (parentId) assertId(parentId, 'parentId');
+    if (!Number.isInteger(count) || count < 1 || count > 10000) {
+        throw new Error('Invalid count.');
+    }
     const { tree } = await authorizeTreeAccess(treeId, 'editNodes');
     const canonicalTreeId = String(tree._id);
 
@@ -859,7 +862,7 @@ export async function reorderSiblingsForAdd(treeId: string, parentId: string | n
         .map(s => {
             const parentIndex = s.parentIds.indexOf(parentIdToUpdate);
             const newOrder = [...s.order];
-            newOrder[parentIndex]++;
+            newOrder[parentIndex] += count;
             return {
                 updateOne: {
                     filter: { _id: s._id },

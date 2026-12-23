@@ -168,6 +168,21 @@ describe('FakeDatabase contract tests', () => {
     expect(stored.order).toHaveLength(1);
   });
 
+  it('reorderSiblingsForAdd validates count (0, -1, 1.5, "3" throw) and shifts by count (3) or default (1)', async () => {
+    db.records.set('s1', rec({ id: 's1', treeId: 'tree-1', parentIds: ['root'], order: [0] }));
+    db.records.set('s2', rec({ id: 's2', treeId: 'tree-1', parentIds: ['root'], order: [1] }));
+
+    for (const bad of [0, -1, 1.5, '3' as any]) {
+      await expect(db.reorderSiblingsForAdd('tree-1', null, 1, undefined, bad)).rejects.toThrow('Invalid count.');
+    }
+
+    await db.reorderSiblingsForAdd('tree-1', null, 1);
+    expect(db.records.get('s2')!.order).toEqual([2]);
+
+    await db.reorderSiblingsForAdd('tree-1', null, 2, undefined, 3);
+    expect(db.records.get('s2')!.order).toEqual([5]);
+  });
+
   // ─────────────────────────────────────────────────────────────────────
   // Test 5: addParentToNode dedupes
   //

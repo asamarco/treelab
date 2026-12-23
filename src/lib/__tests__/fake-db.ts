@@ -326,11 +326,15 @@ export class FakeDatabase {
     treeId: string,
     parentId: string | null,
     order: number,
-    timestamp?: string
+    timestamp?: string,
+    count: number = 1
   ): Promise<void> {
-    return this._track('reorderSiblingsForAdd', [treeId, parentId, order, timestamp], async () => {
+    return this._track('reorderSiblingsForAdd', [treeId, parentId, order, timestamp, count], async () => {
       assertId(treeId, 'treeId');
       if (parentId) assertId(parentId, 'parentId');
+      if (!Number.isInteger(count) || count < 1 || count > 10000) {
+        throw new Error('Invalid count.');
+      }
       this.requireAuth();
 
       const parentIdToUpdate = parentId || 'root';
@@ -338,7 +342,7 @@ export class FakeDatabase {
         if (rec.treeId === treeId && rec.parentIds.includes(parentIdToUpdate)) {
           const parentIndex = rec.parentIds.indexOf(parentIdToUpdate);
           if (parentIndex !== -1 && rec.order[parentIndex] >= order) {
-            rec.order[parentIndex]++;
+            rec.order[parentIndex] += count;
             rec.updatedAt = timestamp || new Date().toISOString();
           }
         }

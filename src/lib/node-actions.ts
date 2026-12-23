@@ -133,7 +133,7 @@ export async function addNodesAction(
       treeToUpdate.tree = reconstructTree(Array.from(allNodesMap.values()));
     },
     post: async (finalTreeFile?: TreeFile, timestamp?: string) => {
-      await reorderSiblingsForAdd(activeTree.id, parentIdForSequencing === 'root' ? null : parentIdForSequencing, order, timestamp);
+      await reorderSiblingsForAdd(activeTree.id, parentIdForSequencing === 'root' ? null : parentIdForSequencing, order, timestamp, nodesToAdd.length);
       await batchCreateNodes([...flattenedNodesForDb].reverse(), timestamp);
     },
     undo: async (timestamp?: string) => {
@@ -156,7 +156,7 @@ export async function addNodesAction(
       const siblingsForRedo = parentNodeForRedo ? parentNodeForRedo.children : finalTreeFile?.tree || [];
       const baseOrder = command.payload.nodes[0].order[0];
 
-      await reorderSiblingsForAdd(activeTree.id, parentId === 'root' ? null : parentId, baseOrder, timestamp);
+      await reorderSiblingsForAdd(activeTree.id, parentId === 'root' ? null : parentId, baseOrder, timestamp, command.payload.nodes.length);
       await batchCreateNodes([...flattenedNodesForDb].reverse(), timestamp);
 
       if (finalTreeFile) {
@@ -1251,10 +1251,16 @@ export async function pasteNodesAsClonesAction(
     } else {
       newOrder = targetNode ? getContextualOrder(targetNode, siblings, newParentId) + 1 : 0;
     }
-    await reorderSiblingsForAdd(activeTree.id, newParentId, newOrder);
   }
 
-  const updates = nodeIdsToClone.map((nodeId, index) => ({
+  const newParentKey = newParentId || 'root';
+  const nonNoopNodeIds = Array.from(new Set(nodeIdsToClone)).filter((nodeId) => {
+    const existingNode = findNodeAndParent(nodeId, activeTree.tree)?.node;
+    return existingNode && !(existingNode.parentIds || []).includes(newParentKey);
+  });
+  if (nonNoopNodeIds.length === 0) return;
+
+  const updates = nonNoopNodeIds.map((nodeId, index) => ({
     nodeId,
     newParentId,
     newOrder: newOrder + index,
@@ -1272,17 +1278,35 @@ export async function pasteNodesAsClonesAction(
 
       const allNodesMap = flattenTree(tree.tree);
 
-      updates.forEach(({ nodeId, newParentId: parentId, newOrder: order }) => {
-        const nodeToUpdate = allNodesMap.get(nodeId);
-        if (nodeToUpdate) {
-          nodeToUpdate.parentIds.push(parentId || 'root');
-          nodeToUpdate.order.push(order);
+      if (as === 'sibling') {
+        const parentNode = newParentId ? allNodesMap.get(newParentId) : null;
+        const siblingsInDraft = parentNode ? parentNode.children : tree.tree;
+        if (siblingsInDraft) {
+          siblingsInDraft.forEach((sibling) => {
+            const pIndex = (sibling.parentIds || []).indexOf(newParentKey);
+            if (pIndex !== -1 && sibling.order[pIndex] >= newOrder) {
+              forEachInstance(tree.tree, sibling.id, (inst) => {
+                inst.order[pIndex] += updates.length;
+              });
+            }
+          });
         }
+      }
+
+      updates.forEach(({ nodeId, newParentId: parentId, newOrder: order }) => {
+        const parentKey = parentId || 'root';
+        forEachInstance(tree.tree, nodeId, (inst) => {
+          inst.parentIds.push(parentKey);
+          inst.order.push(order);
+        });
       });
 
       tree.tree = reconstructTree(Array.from(allNodesMap.values()));
     },
     post: async (finalTreeFile?: TreeFile, timestamp?: string) => {
+      if (as === 'sibling') {
+        await reorderSiblingsForAdd(activeTree.id, newParentId, newOrder, timestamp, updates.length);
+      }
       await Promise.all(updates.map(u => addParentToNode(u.nodeId, u.newParentId, u.newOrder, timestamp)));
     },
     undo: async (timestamp?: string) => {
@@ -1299,13 +1323,22 @@ export async function pasteNodesAsClonesAction(
         if (node) {
           const indexToRemove = node.parentIds.lastIndexOf(newParentId || 'root');
           if (indexToRemove > -1) {
-            node.parentIds.splice(indexToRemove, 1);
-            node.order.splice(indexToRemove, 1);
+            forEachInstance(tree.tree, nodeId, (inst) => {
+              inst.parentIds.splice(indexToRemove, 1);
+              inst.order.splice(indexToRemove, 1);
+            });
           }
         }
       });
 
       tree.tree = reconstructTree(Array.from(allNodesMap.values()));
+      if (as === 'sibling') {
+        const parentNode = newParentId ? flattenTree(tree.tree).get(newParentId) : null;
+        const siblingsAfterUndo = parentNode ? parentNode.children : tree.tree;
+        if (siblingsAfterUndo) {
+          resequenceSiblingsInDraft(siblingsAfterUndo, newParentId);
+        }
+      }
     }
   };
 
