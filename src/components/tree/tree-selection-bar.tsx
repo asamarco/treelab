@@ -25,7 +25,7 @@ import {
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import {
     Copy, Scissors, Trash2, ChevronsUpDown, ChevronsDownUp, X, Download,
-    FileJson, FileCode, Archive, ChevronDown, Eye, RefreshCcw,
+    FileJson, ClipboardCopy, FileCode, Archive, ChevronDown, Eye, RefreshCcw,
     ClipboardPlus,
     Pencil,
 } from "lucide-react";
@@ -58,6 +58,7 @@ export function TreeSelectionBar() {
         exportNodesAsArchive,
         exportNodesAsHtml,
         exportNodesAsJson,
+        copyNodesAsJson,
         getTemplateById,
         clipboard,
         pasteNodes,
@@ -334,7 +335,7 @@ export function TreeSelectionBar() {
         }
     };
 
-    const handleExport = (format: 'json' | 'archive' | 'html') => {
+    const handleExport = (format: 'json' | 'archive' | 'html' | 'copy-json') => {
         if (!currentUser) {
             handlePublicExportClick();
             return;
@@ -353,6 +354,9 @@ export function TreeSelectionBar() {
         switch (format) {
             case 'json':
                 exportNodesAsJson(nodes, exportName);
+                break;
+            case 'copy-json':
+                copyNodesAsJson(nodes, exportName);
                 break;
             case 'archive':
                 exportNodesAsArchive(nodes, exportName);
@@ -419,6 +423,7 @@ export function TreeSelectionBar() {
                                 </Tooltip>
                                 <DropdownMenuContent>
                                     <DropdownMenuItem onSelect={() => handleExport('json')}><FileJson className="mr-2 h-4 w-4" />JSON</DropdownMenuItem>
+                                    <DropdownMenuItem onSelect={() => handleExport('copy-json')}><ClipboardCopy className="mr-2 h-4 w-4" />Copy for LLM</DropdownMenuItem>
                                     <DropdownMenuItem onSelect={() => handleExport('html')} disabled={!currentUser}><FileCode className="mr-2 h-4 w-4" />HTML</DropdownMenuItem>
                                     <DropdownMenuItem onSelect={() => handleExport('archive')} disabled={!currentUser}><Archive className="mr-2 h-4 w-4" />Archive (.zip)</DropdownMenuItem>
                                 </DropdownMenuContent>

@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { 
-    Edit, Download, FileJson, FileText, ChevronDown, Rows, Rows3, 
+    Edit, Download, FileJson, ClipboardCopy, FileText, ChevronDown, Rows, Rows3, 
     Archive, GitCommit, Loader2, History, GitPullRequest, Github, 
     PlusCircle, Undo2, FileCode, Check, Eye,
     Redo2, ListOrdered, Users, RefreshCcw, Menu, LayoutPanelLeft, Search, Star, Filter,
@@ -76,6 +76,7 @@ export function TreePageHeader({
         exportNodesAsArchive,
         exportNodesAsHtml,
         exportNodesAsJson,
+        copyNodesAsJson,
         tree: allNodes,
         allTrees,
         activeTreeId,
@@ -277,6 +278,7 @@ export function TreePageHeader({
                             <DropdownMenuPortal>
                                 <DropdownMenuSubContent>
                                     <DropdownMenuItem onSelect={() => exportNodesAsJson(allNodes, tree.title)}><FileJson className="mr-2 h-4 w-4" />JSON</DropdownMenuItem>
+                                    <DropdownMenuItem onSelect={() => copyNodesAsJson(allNodes, tree.title)}><ClipboardCopy className="mr-2 h-4 w-4" />Copy for LLM</DropdownMenuItem>
                                     <DropdownMenuItem onSelect={() => currentUser ? exportNodesAsArchive(allNodes, tree.title) : handlePublicExportClick()} disabled={!currentUser}><Archive className="mr-2 h-4 w-4" />Archive (.zip)</DropdownMenuItem>
                                     <DropdownMenuItem onSelect={() => currentUser ? exportNodesAsHtml('tree-view-container', allNodes, tree.title) : handlePublicExportClick()} disabled={!currentUser}><FileCode className="mr-2 h-4 w-4" />HTML</DropdownMenuItem>
                                 </DropdownMenuSubContent>
@@ -384,6 +386,7 @@ export function TreePageHeader({
                             </Tooltip>
                             <DropdownMenuContent align="end">
                                 <DropdownMenuItem onSelect={() => exportNodesAsJson(allNodes, tree.title)}><FileJson className="mr-2 h-4 w-4" />JSON</DropdownMenuItem>
+                                <DropdownMenuItem onSelect={() => copyNodesAsJson(allNodes, tree.title)}><ClipboardCopy className="mr-2 h-4 w-4" />Copy for LLM</DropdownMenuItem>
                                 <DropdownMenuItem onSelect={() => currentUser ? exportNodesAsArchive(allNodes, tree.title) : handlePublicExportClick()} disabled={!currentUser}><Archive className="mr-2 h-4 w-4" />Archive (.zip)</DropdownMenuItem>
                                 <DropdownMenuItem onSelect={() => currentUser ? exportNodesAsHtml('tree-view-container', allNodes, tree.title) : handlePublicExportClick()} disabled={!currentUser}><FileCode className="mr-2 h-4 w-4" />HTML</DropdownMenuItem>
                             </DropdownMenuContent>

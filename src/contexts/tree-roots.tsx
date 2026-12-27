@@ -41,7 +41,8 @@ import {
   TreePermissions,
   Team,
 } from '@/lib/types';
-import { generateJsonForExport, getContextualOrder, generateClientSideId, evaluateCondition, extractOriginalName } from '@/lib/utils';
+import { generateJsonForExport, getContextualOrder, generateClientSideId, evaluateCondition, extractOriginalName, copyToClipboard } from '@/lib/utils';
+import { buildLlmCompactExport } from '@/lib/llm-export';
 import { createNodesArchive } from "@/lib/archive";
 import { HtmlExportView } from "@/components/tree/html-export-view";
 import {
@@ -1449,6 +1450,24 @@ export function useTreeRoots({ initialTree }: UseTreeRootsProps = {}): UseTreeRo
     URL.revokeObjectURL(url);
   };
 
+  const copyNodesAsJson = async (nodesToCopy: TreeNode[], baseName: string) => {
+    if (!activeTree || nodesToCopy.length === 0) {
+      toast({ variant: "destructive", title: "Nothing to copy", description: "There are no nodes to copy." });
+      return;
+    }
+    const envelope = buildLlmCompactExport({
+      title: baseName,
+      nodes: nodesToCopy,
+      templates: activeTree.templates,
+      shortcuts: getShortcutHintsForTree(currentUser?.nodeShortcuts, activeTree.id),
+      treeNodeCount: nodeMap.size,
+    });
+    const ok = await copyToClipboard(JSON.stringify(envelope, null, 2));
+    toast(ok
+      ? { title: "Copied for LLM", description: `${nodesToCopy.length} ${nodesToCopy.length === 1 ? "node" : "nodes"} copied to clipboard.` }
+      : { variant: "destructive", title: "Copy failed", description: "Couldn't access the clipboard." });
+  };
+
   const exportNodesAsArchive = async (nodes: TreeNode[], baseName: string) => {
     if (!activeTree || !currentUser) return;
     await createNodesArchive(
@@ -1862,6 +1881,7 @@ export function useTreeRoots({ initialTree }: UseTreeRootsProps = {}): UseTreeRo
     getTemplateById,
     findNodesByQuery,
     exportNodesAsJson,
+    copyNodesAsJson,
     exportNodesAsArchive,
     exportNodesAsHtml,
     // Team methods

@@ -16,7 +16,7 @@ import {
   ChevronRight, Plus, Trash2, Edit, MoreHorizontal, GripVertical, Copy, Scissors,
   ClipboardPaste, ArrowUp, ArrowDown, FileText, ChevronsDownUp, ChevronsUpDown,
   Star, RefreshCcw, Paperclip, ClipboardPlus, ClipboardList, Sheet,
-  Download, FileJson, Archive, FileCode, Check, Eye, Redo2, Link as LinkIcon, ListOrdered,
+  Download, FileJson, ClipboardCopy, Archive, FileCode, Check, Eye, Redo2, Link as LinkIcon, ListOrdered,
   CornerDownRight
 } from "lucide-react";
 import { RenderWithLinks } from "./render-with-links";
@@ -105,7 +105,7 @@ export function TreeNodeHeader({
     clipboard, setClipboard, findNodeAndParent, setExpandedNodeIds, expandAllFromNode,
     collapseAllFromNode, updateNode, deleteNode, moveNodeOrder, moveNodes,
     pasteNodes, getNodeInstancePaths, selectAndCenterNode,
-    exportNodesAsArchive, exportNodesAsHtml, exportNodesAsJson, getTemplateById,
+    exportNodesAsArchive, exportNodesAsHtml, exportNodesAsJson, copyNodesAsJson, getTemplateById,
     getSiblingOrderRange,
     selectedNodeIds,
     setSelectedNodeIds,
@@ -331,6 +331,7 @@ export function TreeNodeHeader({
               <DropdownMenuPortal>
                 <DropdownMenuSubContent>
                   <DropdownMenuItem onSelect={() => exportNodesAsJson([node], node.name)}><FileJson className="mr-2 h-4 w-4" />JSON</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => copyNodesAsJson([node], node.name)}><ClipboardCopy className="mr-2 h-4 w-4" />Copy for LLM</DropdownMenuItem>
                   <DropdownMenuItem onSelect={handleHtmlExport} disabled={!currentUser}><FileCode className="mr-2 h-4 w-4" />HTML</DropdownMenuItem>
                   <DropdownMenuItem onSelect={handleArchiveExport} disabled={!currentUser}><Archive className="mr-2 h-4 w-4" />Archive (.zip)</DropdownMenuItem>
                 </DropdownMenuSubContent>

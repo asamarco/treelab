@@ -33,7 +33,7 @@ import { useAuthContext } from "@/contexts/auth-context";
 import { useTreeContext } from "@/contexts/tree-context";
 import { useToast } from "@/hooks/use-toast";
 import { Template, TreeFile, GitCommit, TreeNode } from "@/lib/types";
-import { Github, Loader2, Eye, AlertTriangle, RefreshCcw, ArrowLeft, ArrowRight, ArrowUp, Printer, Download, FileJson, FileCode, FileText, Archive, ChevronDown, ChevronRight, CornerDownRight, ListPlus, Maximize2, Minimize2 } from "lucide-react";
+import { Github, Loader2, Eye, AlertTriangle, RefreshCcw, ArrowLeft, ArrowRight, ArrowUp, Printer, Download, FileJson, ClipboardCopy, FileCode, FileText, Archive, ChevronDown, ChevronRight, CornerDownRight, ListPlus, Maximize2, Minimize2 } from "lucide-react";
 import { formatDistanceToNow, parseISO } from 'date-fns';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "../ui/alert-dialog";
 import { HtmlExportView } from "./html-export-view";
@@ -78,6 +78,7 @@ export function TreePageModals({
     const router = useRouter();
     const {
         exportNodesAsJson,
+        copyNodesAsJson,
         exportNodesAsArchive,
         exportNodesAsHtml,
         commitToRepo,
@@ -333,7 +334,7 @@ export function TreePageModals({
         window.print();
     }
 
-    const handleExport = (format: 'json' | 'archive' | 'html') => {
+    const handleExport = (format: 'json' | 'archive' | 'html' | 'copy-json') => {
         if (nodesForExplorer.length === 0) {
             toast({ variant: 'destructive', title: 'Export Error', description: 'Could not find any nodes to export.' });
             return;
@@ -346,6 +347,9 @@ export function TreePageModals({
         switch (format) {
             case 'json':
                 exportNodesAsJson(nodesForExplorer, exportName);
+                break;
+            case 'copy-json':
+                copyNodesAsJson(nodesForExplorer, exportName);
                 break;
             case 'archive':
                 exportNodesAsArchive(nodesForExplorer, exportName);
@@ -531,6 +535,7 @@ export function TreePageModals({
                                 </DropdownMenuTrigger>
                                 <DropdownMenuContent>
                                     <DropdownMenuItem onSelect={() => handleExport('json')}><FileJson className="mr-2 h-4 w-4" />JSON</DropdownMenuItem>
+                                    <DropdownMenuItem onSelect={() => handleExport('copy-json')}><ClipboardCopy className="mr-2 h-4 w-4" />Copy for LLM</DropdownMenuItem>
                                     <DropdownMenuItem onSelect={() => handleExport('html')}><FileCode className="mr-2 h-4 w-4" />HTML</DropdownMenuItem>
                                     <DropdownMenuItem onSelect={() => handleExport('archive')}><Archive className="mr-2 h-4 w-4" />Archive (.zip)</DropdownMenuItem>
                                 </DropdownMenuContent>

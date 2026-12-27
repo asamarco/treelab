@@ -614,6 +614,7 @@ export interface UseTreeRootsResult {
     getTemplateById: (id: string) => Template | undefined;
     findNodesByQuery: (query: QueryDefinition) => TreeNode[];
     exportNodesAsJson: (nodesToExport: TreeNode[], baseName: string) => void;
+    copyNodesAsJson: (nodesToCopy: TreeNode[], baseName: string) => Promise<void>;
     exportNodesAsArchive: (nodes: TreeNode[], baseName: string) => Promise<void>;
     exportNodesAsHtml: (elementId: string, nodes: TreeNode[], title: string) => void;
     // Team methods
