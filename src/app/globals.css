@@ -86,13 +86,23 @@
 }
 
 @keyframes accordion-down {
-  from { height: 0; }
-  to   { height: var(--radix-accordion-content-height); }
+  from {
+    height: 0;
+  }
+
+  to {
+    height: var(--radix-accordion-content-height);
+  }
 }
 
 @keyframes accordion-up {
-  from { height: var(--radix-accordion-content-height); }
-  to   { height: 0; }
+  from {
+    height: var(--radix-accordion-content-height);
+  }
+
+  to {
+    height: 0;
+  }
 }
 
 
@@ -176,6 +186,35 @@
 }
 
 @layer base {
+  :root {
+    color-scheme: light;
+    scrollbar-color: hsl(var(--muted-foreground) / 0.35) transparent;
+  }
+
+  :root.dark {
+    color-scheme: dark;
+  }
+
+  /* Fallback for browsers without scrollbar-color (older Safari) */
+  @supports not (scrollbar-color: auto) {
+    ::-webkit-scrollbar {
+      width: 10px;
+      height: 10px;
+    }
+
+    ::-webkit-scrollbar-track,
+    ::-webkit-scrollbar-corner {
+      background: transparent;
+    }
+
+    ::-webkit-scrollbar-thumb {
+      background-color: hsl(var(--muted-foreground) / 0.35);
+      background-clip: content-box;
+      border: 2px solid transparent;
+      border-radius: 9999px;
+    }
+  }
+
   * {
     @apply border-border;
   }
