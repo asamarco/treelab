@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useRef } from "react";
+import React, { useRef, useState } from "react";
 import { FieldTypePlugin } from "@/lib/field-types/registry";
 import { Paperclip, File as FileIcon, X, Loader2, Upload, Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -9,11 +9,14 @@ import { cn, formatBytes } from "@/lib/utils";
 import { Field, AttachmentInfo } from "@/lib/types";
 import { useToast } from "@/hooks/use-toast";
 import { useFieldFileUpload } from "./hooks/use-field-file-upload";
+import { AttachmentPreviewDialog, attachmentDownloadUrl } from "./attachment-preview/attachment-preview-dialog";
+import { getPreviewKind } from "./attachment-preview/preview-kind";
 
 const AttachmentEditorComponent = React.memo(
   ({ field, value, onChange }: { field: Field; value: any; onChange: (value: any) => void }) => {
     const { toast } = useToast();
     const fileInputRef = useRef<HTMLInputElement | null>(null);
+    const [previewing, setPreviewing] = useState<AttachmentInfo | null>(null);
 
     const currentAttachments: AttachmentInfo[] = value || [];
 
@@ -57,7 +60,20 @@ const AttachmentEditorComponent = React.memo(
                 <div className="flex items-center gap-3 overflow-hidden">
                   <FileIcon className="h-5 w-5 text-muted-foreground shrink-0" />
                   <div className="flex-1 overflow-hidden">
-                    <p className="text-sm font-medium truncate">{att.name}</p>
+                    <p className="text-sm font-medium truncate">
+                      {getPreviewKind(att.name) ? (
+                        <button
+                          type="button"
+                          className="block max-w-full truncate text-left hover:underline"
+                          onClick={() => setPreviewing(att)}
+                          onKeyDown={(e) => e.stopPropagation()}
+                        >
+                          {att.name}
+                        </button>
+                      ) : (
+                        att.name
+                      )}
+                    </p>
                     <p className="text-xs text-muted-foreground">{formatBytes(att.size)}</p>
                   </div>
                 </div>
@@ -116,6 +132,9 @@ const AttachmentEditorComponent = React.memo(
             className="hidden"
           />
         </div>
+        {previewing && (
+          <AttachmentPreviewDialog attachment={previewing} onClose={() => setPreviewing(null)} />
+        )}
       </div>
     );
   }
@@ -123,6 +142,7 @@ const AttachmentEditorComponent = React.memo(
 AttachmentEditorComponent.displayName = "AttachmentEditorComponent";
 
 const AttachmentViewerComponent = ({ field, value, isCompactView }: any) => {
+  const [previewing, setPreviewing] = useState<AttachmentInfo | null>(null);
   const attachments: AttachmentInfo[] = value;
   if (!attachments || !Array.isArray(attachments) || attachments.length === 0)
     return null;
@@ -138,35 +158,75 @@ const AttachmentViewerComponent = ({ field, value, isCompactView }: any) => {
       </p>
       <div className="space-y-2">
         {attachments.map((att, index) => {
-          const fullUrl = `${att.path}?name=${encodeURIComponent(att.name)}`;
-          return (
-            <a
-              key={index}
-              href={fullUrl}
-              download={att.name}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="flex items-center justify-between p-2 rounded-md bg-muted/50 hover:bg-muted"
-            >
-              <div className="flex items-center gap-3 overflow-hidden">
-                <Icon name="File" className="h-5 w-5 text-muted-foreground shrink-0" />
-                <div className="flex-1 overflow-hidden">
-                  <p
-                    className={cn(
-                      "font-medium truncate",
-                      isCompactView ? "text-xs" : "text-sm"
-                    )}
-                  >
-                    {att.name}
-                  </p>
-                  <p className="text-xs text-muted-foreground">{formatBytes(att.size)}</p>
-                </div>
+          const rowClassName = "flex items-center justify-between p-2 rounded-md bg-muted/50 hover:bg-muted";
+          const details = (
+            <div className="flex items-center gap-3 overflow-hidden">
+              <Icon name="File" className="h-5 w-5 text-muted-foreground shrink-0" />
+              <div className="flex-1 overflow-hidden">
+                <p
+                  className={cn(
+                    "font-medium truncate",
+                    isCompactView ? "text-xs" : "text-sm"
+                  )}
+                >
+                  {att.name}
+                </p>
+                <p className="text-xs text-muted-foreground">{formatBytes(att.size)}</p>
               </div>
-              <Download className="h-4 w-4 text-muted-foreground shrink-0 ml-2" />
-            </a>
+            </div>
+          );
+
+          if (!getPreviewKind(att.name)) {
+            return (
+              <a
+                key={index}
+                href={attachmentDownloadUrl(att)}
+                download={att.name}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={rowClassName}
+              >
+                {details}
+                <Download className="h-4 w-4 text-muted-foreground shrink-0 ml-2" />
+              </a>
+            );
+          }
+
+          return (
+            <div
+              key={index}
+              role="button"
+              tabIndex={0}
+              className={cn(rowClassName, "cursor-pointer")}
+              onClick={() => setPreviewing(att)}
+              onKeyDown={(e) => {
+                e.stopPropagation();
+                if (e.target !== e.currentTarget) return;
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  setPreviewing(att);
+                }
+              }}
+            >
+              {details}
+              <a
+                href={attachmentDownloadUrl(att)}
+                download={att.name}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label={`Download ${att.name}`}
+                className="ml-2 shrink-0 rounded-sm p-1 hover:bg-background"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <Download className="h-4 w-4 text-muted-foreground" />
+              </a>
+            </div>
           );
         })}
       </div>
+      {previewing && (
+        <AttachmentPreviewDialog attachment={previewing} onClose={() => setPreviewing(null)} />
+      )}
     </div>
   );
 };
