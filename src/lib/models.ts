@@ -91,13 +91,12 @@ const TreeFileSchema = new Schema<Omit<TreeFile, 'tree'>>({
   updatedAt: { type: String, default: () => new Date().toISOString() },
 });
 
-TreeFileSchema.pre('save', function (next) {
+TreeFileSchema.pre('save', function () {
   if (this.isNew) {
     this._id = this.id;
     this.createdAt = new Date().toISOString();
   }
   this.updatedAt = new Date().toISOString();
-  next();
 });
 
 export const TreeModel = (models.TreeFile as Model<Omit<TreeFile, 'tree'>>) ||
@@ -118,11 +117,10 @@ const TreeNodeSchema = new Schema<Omit<TreeNode, 'children'>>({
   createdAt: { type: String, default: () => new Date().toISOString() },
   updatedAt: { type: String, default: () => new Date().toISOString() },
 });
-TreeNodeSchema.pre('save', function (next) {
+TreeNodeSchema.pre('save', function () {
   if (this.isNew) {
     this._id = this.id;
   }
-  next();
 });
 TreeNodeSchema.virtual('id').get(function () {
   return this._id;
@@ -165,11 +163,10 @@ const UserSchema = new Schema<User>({
   customGroups: [String],
   nodeShortcuts: [NodeShortcutSchema],
 });
-UserSchema.pre('save', function (next) {
+UserSchema.pre('save', function () {
   if (this.isNew) {
     this._id = this.id;
   }
-  next();
 });
 
 export const UserModel = (models.User as Model<User>) ||
@@ -185,12 +182,11 @@ const TeamSchema = new Schema<Team>({
   createdAt: { type: String, default: () => new Date().toISOString() },
   updatedAt: { type: String, default: () => new Date().toISOString() },
 });
-TeamSchema.pre('save', function (next) {
+TeamSchema.pre('save', function () {
   if (this.isNew) {
     this._id = this.id;
   }
   this.updatedAt = new Date().toISOString();
-  next();
 });
 
 export const TeamModel = (models.Team as Model<Team>) ||
@@ -234,11 +230,10 @@ const PersonalAccessTokenSchema = new Schema<PersonalAccessTokenDoc>({
   lastUsedAt: { type: String },
   expiresAt: { type: String },
 });
-PersonalAccessTokenSchema.pre('save', function (next) {
+PersonalAccessTokenSchema.pre('save', function () {
   if (this.isNew) {
     this._id = this.id;
   }
-  next();
 });
 
 export const PersonalAccessTokenModel =

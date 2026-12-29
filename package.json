@@ -1,6 +1,6 @@
 {
   "name": "treelab",
-  "version": "0.8.6",
+  "version": "0.8.5",
   "private": true,
   "scripts": {
     "dev": "next dev --turbo -p 9002",
@@ -52,7 +52,7 @@
     "jszip": "^3.10.1",
     "lucide-react": "^0.523.0",
     "mime-types": "^2.1.35",
-    "mongoose": "^8.5.1",
+    "mongoose": "^9.13.7",
     "next": "^16.2.2",
     "octokit": "^4.0.2",
     "react": "^19.2.0",
