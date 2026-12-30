@@ -47,6 +47,8 @@ import {
   forEachInstance,
   reconstructTree,
   resequenceSiblingsInDraft,
+  validateMoveTargets,
+  getMoveTargetErrorMessage,
 } from '@/lib/tree-draft-utils';
 
 
@@ -994,6 +996,25 @@ export async function moveNodesAction(
   const { activeTree, activeTreeId, executeCommand } = ctx;
   if (!activeTree || moves.length === 0) return;
 
+  const validation = validateMoveTargets(
+    moves.map((m) => ({
+      nodeId: m.nodeId,
+      targetNodeId: m.targetNodeId,
+      position: m.position === 'sibling' ? 'sibling' : 'child',
+      targetContextualParentId: m.targetContextualParentId,
+    })),
+    activeTree.tree,
+    { checkTargetInSelection: true }
+  );
+  if (!validation.ok) {
+    ctx.toast?.({
+      variant: 'destructive',
+      title: 'Cannot move here',
+      description: getMoveTargetErrorMessage(validation.code),
+    });
+    return;
+  }
+
   const originalTreeState = JSON.parse(JSON.stringify(activeTree.tree));
 
   const command: MoveNodesCommand = {
@@ -1240,6 +1261,25 @@ export async function pasteNodesAsClonesAction(
   if (!targetNode && targetNodeId !== 'start' && targetNodeId !== 'end') return;
 
   const newParentId = as === 'child' ? targetNodeId : (targetNodeId === 'start' || targetNodeId === 'end' ? (contextualParentId || null) : parentInfo?.parent?.id || null);
+
+  const cloneValidation = validateMoveTargets(
+    nodeIdsToClone.map((nodeId) => ({
+      nodeId,
+      targetNodeId,
+      position: as,
+      targetContextualParentId: newParentId,
+    })),
+    activeTree.tree,
+    { checkTargetInSelection: false }
+  );
+  if (!cloneValidation.ok) {
+    ctx.toast?.({
+      variant: 'destructive',
+      title: 'Cannot paste here',
+      description: getMoveTargetErrorMessage(cloneValidation.code),
+    });
+    return;
+  }
   const parentNodeForSiblings = newParentId ? findNodeAndParent(newParentId, activeTree.tree)?.node : null;
   const siblings = parentNodeForSiblings ? parentNodeForSiblings.children : (activeTree.tree || []);
 
@@ -1261,7 +1301,13 @@ export async function pasteNodesAsClonesAction(
     const existingNode = findNodeAndParent(nodeId, activeTree.tree)?.node;
     return existingNode && !(existingNode.parentIds || []).includes(newParentKey);
   });
-  if (nonNoopNodeIds.length === 0) return;
+  if (nonNoopNodeIds.length === 0) {
+    ctx.toast?.({
+      title: 'Nothing to paste',
+      description: 'Nothing to paste: already under this parent',
+    });
+    return;
+  }
 
   const updates = nonNoopNodeIds.map((nodeId, index) => ({
     nodeId,

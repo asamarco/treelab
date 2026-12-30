@@ -1,7 +1,7 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { makeTree, describeTree, flatPlacements, assertInstancesConsistent, reachableIds } from './fixtures';
 import { fakeDb } from './fake-db';
-import { fullCycle, executeOn, undoOn, redoOn, assertConsistencyInvariant, perform, knownBug } from './harness';
+import { fullCycle, executeOn, undoOn, redoOn, assertConsistencyInvariant, perform, performMaybe, knownBug } from './harness';
 import { moveNodesAction, moveNodeOrderAction } from '@/lib/node-actions';
 
 describe('Move Actions', () => {
@@ -465,9 +465,8 @@ describe('Move Actions', () => {
      * to default to newSiblings.length (the end of the array), so S1 is appended at the end
      * resulting in ['S2', 'S3', 'S1'].
      */
-    knownBug(
-      'KNOWN BUG: three siblings of the same parent moved as sibling of the first one: order should remain unchanged',
-      /order after pasting next to a selected node: expected \[ 'S2', 'S3', 'S1' \] to deeply equal \[ 'S1', 'S2', 'S3' \]/,
+    it(
+      'three siblings of the same parent moved as sibling of the first one: order remains unchanged (refused with destructive toast)',
       async () => {
         const tree = makeTree([
           {
@@ -480,6 +479,11 @@ describe('Move Actions', () => {
             ],
           },
         ]);
+        fakeDb.reset();
+        fakeDb.seedFromNodes(tree.tree, tree.id, tree.userId);
+        const beforeDescribe = describeTree(tree.tree);
+        const beforeDb = fakeDb.dbPlacements();
+        const toast = vi.fn();
 
         const moves = [
           { nodeId: 'S1', targetNodeId: 'S1', position: 'sibling' as const, sourceContextualParentId: 'P', targetContextualParentId: 'P', isCutOperation: true },
@@ -487,12 +491,15 @@ describe('Move Actions', () => {
           { nodeId: 'S3', targetNodeId: 'S1', position: 'sibling' as const, sourceContextualParentId: 'P', targetContextualParentId: 'P', isCutOperation: true },
         ].reverse();
 
-        const { memoryTree } = await fullCycle(tree, async (ctx) => {
+        const { command } = await performMaybe(tree, async (ctx) => {
           await moveNodesAction(ctx, moves);
-        });
+        }, { toast });
 
-        const p = memoryTree.tree.find((n) => n.id === 'P')!;
-        expect(p.children.map((c) => c.id), 'order after pasting next to a selected node').toEqual(['S1', 'S2', 'S3']);
+        expect(command).toBeUndefined();
+        expect(toast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'destructive' }));
+        expect(describeTree(tree.tree)).toEqual(beforeDescribe);
+        expect(fakeDb.dbPlacements()).toEqual(beforeDb);
+        expect(fakeDb.calls).toHaveLength(0);
       }
     );
 
@@ -564,13 +571,9 @@ describe('Move Actions', () => {
    * was removed because isCutOperation is not read by moveNodesAction, and child moves ignore
    * targetContextualParentId, making it identical to this test.
    */
-  knownBug(
-    'KNOWN BUG: cut/move a node into its own descendant: no node may disappear (reachableIds must still cover every node)',
-    /Maximum call stack size exceeded/,
+  it(
+    'cut/move a node into its own descendant: refused with destructive toast, no command or DB call, all nodes reachable',
     async () => {
-      // Structure: Root Parent -> child Child
-      // Moving Parent into Child creates a cycle where Parent is unlinked from Root
-      // and attached to Child, making both unreachable from root!
       const tree = makeTree([
         {
           id: 'Parent',
@@ -583,8 +586,13 @@ describe('Move Actions', () => {
           ],
         },
       ]);
+      fakeDb.reset();
+      fakeDb.seedFromNodes(tree.tree, tree.id, tree.userId);
+      const beforeDescribe = describeTree(tree.tree);
+      const beforeDb = fakeDb.dbPlacements();
+      const toast = vi.fn();
 
-      const { memoryTree } = await fullCycle(tree, async (ctx) => {
+      const { command } = await performMaybe(tree, async (ctx) => {
         await moveNodesAction(ctx, [
           {
             nodeId: 'Parent',
@@ -594,10 +602,14 @@ describe('Move Actions', () => {
             targetContextualParentId: 'Child',
           },
         ]);
-      });
+      }, { toast });
 
-      // No node may disappear - all nodes must still be reachable
-      const reachable = reachableIds(memoryTree.tree);
+      expect(command).toBeUndefined();
+      expect(toast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'destructive' }));
+      expect(describeTree(tree.tree)).toEqual(beforeDescribe);
+      expect(fakeDb.dbPlacements()).toEqual(beforeDb);
+      expect(fakeDb.calls).toHaveLength(0);
+      const reachable = reachableIds(tree.tree);
       expect(reachable.has('Parent')).toBe(true);
       expect(reachable.has('Child')).toBe(true);
     }
@@ -625,26 +637,19 @@ describe('Move Actions', () => {
     const beforeFlat = flatPlacements(beforeTreeSnapshot);
     const beforeDbPlacements = fakeDb.dbPlacements();
 
-    let memoryTree = tree;
-    try {
-      const res = await fullCycle(tree, async (ctx) => {
-        await moveNodesAction(ctx, [
-          {
-            nodeId: 'Parent',
-            targetNodeId: 'Child',
-            position: 'child',
-            sourceContextualParentId: null,
-            targetContextualParentId: 'Child',
-          },
-        ]);
-      });
-      memoryTree = res.memoryTree;
-    } catch (e: any) {
-      if (e instanceof TypeError || e instanceof ReferenceError) {
-        throw e;
-      }
-      // Swallow other errors (e.g. RangeError today, or graceful refusal later)
-    }
+    const { command } = await performMaybe(tree, async (ctx) => {
+      await moveNodesAction(ctx, [
+        {
+          nodeId: 'Parent',
+          targetNodeId: 'Child',
+          position: 'child',
+          sourceContextualParentId: null,
+          targetContextualParentId: 'Child',
+        },
+      ]);
+    });
+    expect(command).toBeUndefined();
+    const memoryTree = tree;
 
     expect(describeTree(memoryTree.tree), 'in-memory tree unchanged').toEqual(beforeDescribe);
     expect(flatPlacements(memoryTree.tree), 'in-memory tree unchanged').toEqual(beforeFlat);

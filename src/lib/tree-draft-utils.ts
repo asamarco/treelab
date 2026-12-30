@@ -63,11 +63,27 @@ export const reconstructTree = (nodes: (TreeNode | WritableDraft<TreeNode>)[]): 
   };
 
   // Sort all children at every level
-  nodeMap.forEach(node => {
-    if (node.children) {
-      sortChildrenRecursive(node.children, node.id);
+  const visiting = new Set<string>();
+  const visited = new Set<string>();
+  const checkCycle = (id: string) => {
+    if (visited.has(id)) return;
+    if (visiting.has(id)) {
+      throw new Error('Tree structure contains a cycle');
     }
-  });
+    visiting.add(id);
+    const node = nodeMap.get(id);
+    if (node?.parentIds) {
+      for (const pid of node.parentIds) {
+        if (pid !== 'root' && nodeMap.has(pid)) {
+          checkCycle(pid);
+        }
+      }
+    }
+    visiting.delete(id);
+    visited.add(id);
+  };
+  nodeMap.forEach((_, id) => checkCycle(id));
+
   sortChildrenRecursive(rootNodes, null);
 
   return rootNodes;
@@ -126,4 +142,75 @@ export function forEachInstance<T extends TreeNode>(
       forEachInstance(n.children as T[], nodeId, fn, n);
     }
   }
+}
+
+export interface MoveTargetDescriptor {
+  nodeId: string;
+  targetNodeId: string;
+  position: 'child' | 'sibling';
+  targetContextualParentId: string | null;
+}
+
+export type ValidateMoveTargetsResult =
+  | { ok: true }
+  | { ok: false; code: 'target-in-selection' | 'target-in-descendants' };
+
+function collectDescendantIds(node: TreeNode, out: Set<string>): void {
+  if (!node.children) return;
+  for (const child of node.children) {
+    out.add(child.id);
+    collectDescendantIds(child, out);
+  }
+}
+
+export function validateMoveTargets(
+  moves: MoveTargetDescriptor[],
+  tree: TreeNode[],
+  options: { checkTargetInSelection?: boolean } = {}
+): ValidateMoveTargetsResult {
+  const checkTargetInSelection = options.checkTargetInSelection ?? true;
+  const movedIds = new Set(moves.map((m) => m.nodeId));
+
+  for (const m of moves) {
+    if (checkTargetInSelection && m.position === 'sibling' && movedIds.has(m.targetNodeId)) {
+      return { ok: false, code: 'target-in-selection' };
+    }
+
+    const newParentId = m.position === 'child' ? m.targetNodeId : m.targetContextualParentId;
+    if (newParentId !== null && newParentId !== 'start' && newParentId !== 'end') {
+      if (newParentId === m.nodeId) {
+        return { ok: false, code: 'target-in-descendants' };
+      }
+      const descendants = new Set<string>();
+      forEachInstance(tree, m.nodeId, (inst) => {
+        collectDescendantIds(inst, descendants);
+      });
+      if (descendants.has(newParentId)) {
+        return { ok: false, code: 'target-in-descendants' };
+      }
+    }
+  }
+
+  return { ok: true };
+}
+
+export function getMoveTargetErrorMessage(code: 'target-in-selection' | 'target-in-descendants'): string {
+  return code === 'target-in-descendants'
+    ? "Cannot move here: a node can't be placed inside itself or its own descendants"
+    : 'Cannot move here: the destination is part of the selection';
+}
+
+export function findCloneParentConflict(
+  nodeIds: string[],
+  targetParentKey: string,
+  tree: TreeNode[]
+): TreeNode | undefined {
+  const flat = flattenTree(tree);
+  for (const id of nodeIds) {
+    const n = flat.get(id);
+    if (n && n.parentIds?.includes(targetParentKey)) {
+      return n;
+    }
+  }
+  return undefined;
 }

@@ -1,8 +1,8 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { makeTree, describeTree, flatPlacements, assertInstancesConsistent, reachableIds } from './fixtures';
 import { fakeDb } from './fake-db';
 import { makeCtx } from './ctx';
-import { fullCycle, executeOn, undoOn, redoOn, assertConsistencyInvariant, knownBug } from './harness';
+import { fullCycle, executeOn, undoOn, redoOn, assertConsistencyInvariant, knownBug, performMaybe } from './harness';
 import { pasteNodesAsClonesAction } from '@/lib/node-actions';
 
 describe('Paste as Clone Actions', () => {
@@ -176,9 +176,8 @@ describe('Paste as Clone Actions', () => {
    * KNOWN BUG 8 (paste-as-clone version): paste-as-clone into its own descendant:
    * no node may disappear (reachableIds must still cover every node).
    */
-  knownBug(
-    'KNOWN BUG: paste-as-clone into its own descendant: no node may disappear (reachableIds must still cover every node)',
-    /Maximum call stack size exceeded/,
+  it(
+    'paste-as-clone into its own descendant: refused with destructive toast, no command or DB call, all nodes reachable',
     async () => {
       const startTree = makeTree([
         {
@@ -192,13 +191,22 @@ describe('Paste as Clone Actions', () => {
           ],
         },
       ]);
+      fakeDb.reset();
+      fakeDb.seedFromNodes(startTree.tree, startTree.id, startTree.userId);
+      const beforeDescribe = describeTree(startTree.tree);
+      const beforeDb = fakeDb.dbPlacements();
+      const toast = vi.fn();
 
-      // Paste Parent as clone into Child
-      const { memoryTree } = await fullCycle(startTree, async (ctx) => {
+      const { command } = await performMaybe(startTree, async (ctx) => {
         await pasteNodesAsClonesAction(ctx, 'Child', 'child', ['Parent'], 'Parent');
-      });
+      }, { toast });
 
-      const reachable = reachableIds(memoryTree.tree);
+      expect(command).toBeUndefined();
+      expect(toast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'destructive' }));
+      expect(describeTree(startTree.tree)).toEqual(beforeDescribe);
+      expect(fakeDb.dbPlacements()).toEqual(beforeDb);
+      expect(fakeDb.calls).toHaveLength(0);
+      const reachable = reachableIds(startTree.tree);
       expect(reachable.has('Parent')).toBe(true);
       expect(reachable.has('Child')).toBe(true);
     }
@@ -226,18 +234,11 @@ describe('Paste as Clone Actions', () => {
     const beforeFlat = flatPlacements(beforeTreeSnapshot);
     const beforeDbPlacements = fakeDb.dbPlacements();
 
-    let memoryTree = startTree;
-    try {
-      const res = await fullCycle(startTree, async (ctx) => {
-        await pasteNodesAsClonesAction(ctx, 'Child', 'child', ['Parent'], 'Parent');
-      });
-      memoryTree = res.memoryTree;
-    } catch (e: any) {
-      if (e instanceof TypeError || e instanceof ReferenceError) {
-        throw e;
-      }
-      // Swallow other errors (e.g. RangeError today, or graceful refusal later)
-    }
+    const { command } = await performMaybe(startTree, async (ctx) => {
+      await pasteNodesAsClonesAction(ctx, 'Child', 'child', ['Parent'], 'Parent');
+    });
+    expect(command).toBeUndefined();
+    const memoryTree = startTree;
 
     expect(describeTree(memoryTree.tree), 'in-memory tree unchanged').toEqual(beforeDescribe);
     expect(flatPlacements(memoryTree.tree), 'in-memory tree unchanged').toEqual(beforeFlat);
@@ -540,5 +541,21 @@ describe('Paste as Clone Actions', () => {
       expect.soft(flatPlacements(redone.tree)).toEqual(flatPlacements(memoryTree.tree));
     }
   );
+
+  it('pasteNodesAsClonesAction when all selected nodes are already under target parent shows "Nothing to paste" toast with no command or DB call', async () => {
+    const startTree = getStartingTree();
+    fakeDb.reset();
+    fakeDb.seedFromNodes(startTree.tree, startTree.id, startTree.userId);
+    const toast = vi.fn();
+    const ctx = makeCtx(startTree, { toast });
+
+    await pasteNodesAsClonesAction(ctx, 'A', 'child', ['A1'], null);
+
+    expect(ctx.capturedCommands).toHaveLength(0);
+    expect(fakeDb.calls).toHaveLength(0);
+    expect(toast).toHaveBeenCalledWith(
+      expect.objectContaining({ description: 'Nothing to paste: already under this parent' })
+    );
+  });
 });
 

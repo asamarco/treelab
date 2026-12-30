@@ -8,6 +8,7 @@
  */
 "use client";
 
+import { validateMoveTargets, getMoveTargetErrorMessage, findCloneParentConflict } from '@/lib/tree-draft-utils';
 import { useTreeContext } from "@/contexts/tree-context";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -267,6 +268,32 @@ export function TreeSelectionBar() {
                     if (event.altKey) {
                         if (clipboard.operation === 'cut') return;
                         const nodeIdsToClone = clipboard.nodes.map(n => n.id);
+                        const conflictingNode = findCloneParentConflict(nodeIdsToClone, targetNodeId, tree || []);
+                        if (conflictingNode) {
+                            toast({
+                                title: 'Cannot paste as clone here',
+                                description: `"${conflictingNode.name}" is already a child of this node. Cloning under the same parent is not allowed.`,
+                            });
+                            return;
+                        }
+                        const cloneValidation = validateMoveTargets(
+                            nodeIdsToClone.map(id => ({
+                                nodeId: id,
+                                targetNodeId,
+                                position: 'child' as const,
+                                targetContextualParentId: contextualParentId === 'root' ? null : contextualParentId,
+                            })),
+                            tree || [],
+                            { checkTargetInSelection: false }
+                        );
+                        if (!cloneValidation.ok) {
+                            toast({
+                                variant: 'destructive',
+                                title: 'Cannot paste here',
+                                description: getMoveTargetErrorMessage(cloneValidation.code),
+                            });
+                            return;
+                        }
                         pasteNodesAsClones(targetNodeId, 'child', nodeIdsToClone, contextualParentId === 'root' ? null : contextualParentId).then(() => {
                             toast({ title: `Cloned ${clipboard.nodes?.length} node(s)`, description: `Pasted as clones.` });
                             setClipboard({ nodes: null, operation: null });
@@ -282,12 +309,24 @@ export function TreeSelectionBar() {
                                 targetContextualParentId: contextualParentId === 'root' ? null : contextualParentId,
                                 isCutOperation: true,
                             }));
-                            moveNodes(moves);
+                            const validation = validateMoveTargets(moves, tree || [], { checkTargetInSelection: true });
+                            if (!validation.ok) {
+                                toast({
+                                    variant: 'destructive',
+                                    title: 'Cannot move here',
+                                    description: getMoveTargetErrorMessage(validation.code),
+                                });
+                                return;
+                            }
+                            moveNodes(moves).then(() => {
+                                setClipboard({ nodes: null, operation: null });
+                                setSelectedNodeIds([]);
+                            });
                         } else {
                             pasteNodes(targetNodeId, 'child', contextualParentId === 'root' ? null : contextualParentId);
+                            setClipboard({ nodes: null, operation: null });
+                            setSelectedNodeIds([]);
                         }
-                        setClipboard({ nodes: null, operation: null });
-                        setSelectedNodeIds([]);
                     }
                 }
             } else if (event.key === 'Delete' || event.key === 'Backspace') {

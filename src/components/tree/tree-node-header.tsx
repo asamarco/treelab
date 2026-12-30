@@ -7,6 +7,7 @@
  */
 "use client";
 
+import { validateMoveTargets, getMoveTargetErrorMessage, findCloneParentConflict } from '@/lib/tree-draft-utils';
 import React, { useState } from "react";
 import { useRouter } from "next/navigation";
 import { TreeNode, Template } from "@/lib/types";
@@ -110,6 +111,7 @@ export function TreeNodeHeader({
     selectedNodeIds,
     setSelectedNodeIds,
     pasteNodesAsClones,
+    tree,
   } = useTreeContext();
 
   const [nodesForHtmlExport, setNodesForHtmlExport] = useState<TreeNode[] | null>(null);
@@ -230,6 +232,16 @@ export function TreeNodeHeader({
         moves = moves.reverse();
       }
 
+      const validation = validateMoveTargets(moves, tree || [], { checkTargetInSelection: true });
+      if (!validation.ok) {
+        toast({
+          variant: 'destructive',
+          title: 'Cannot move here',
+          description: getMoveTargetErrorMessage(validation.code),
+        });
+        return;
+      }
+
       await moveNodes(moves);
     } else {
       await pasteNodes(node.id, as, contextualParentId);
@@ -247,10 +259,10 @@ export function TreeNodeHeader({
       ? node.id
       : (contextualParentId ?? 'root');
 
+    const nodeIdsToClone = clipboard.nodes.map(n => n.id);
+
     // Forbid cloning under the same parent the node already belongs to
-    const conflictingNode = clipboard.nodes.find(n =>
-      (n.parentIds || []).includes(destinationParentId)
-    );
+    const conflictingNode = findCloneParentConflict(nodeIdsToClone, destinationParentId, tree || []);
 
     if (conflictingNode) {
       toast({
@@ -260,7 +272,25 @@ export function TreeNodeHeader({
       return;
     }
 
-    const nodeIdsToClone = clipboard.nodes.map(n => n.id);
+    const cloneValidation = validateMoveTargets(
+      nodeIdsToClone.map(id => ({
+        nodeId: id,
+        targetNodeId: node.id,
+        position: as,
+        targetContextualParentId: contextualParentId,
+      })),
+      tree || [],
+      { checkTargetInSelection: false }
+    );
+    if (!cloneValidation.ok) {
+      toast({
+        variant: 'destructive',
+        title: 'Cannot paste here',
+        description: getMoveTargetErrorMessage(cloneValidation.code),
+      });
+      return;
+    }
+
     pasteNodesAsClones(node.id, as, nodeIdsToClone, contextualParentId).then(() => {
       toast({ title: `Cloned ${clipboard.nodes?.length} node(s)`, description: `Pasted as clones.` });
       setClipboard({ nodes: null, operation: null });

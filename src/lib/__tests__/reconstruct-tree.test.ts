@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { produce } from "immer";
-import { flattenTree, forEachInstance, reconstructTree } from "@/lib/tree-draft-utils";
+import { flattenTree, forEachInstance, reconstructTree, validateMoveTargets, findCloneParentConflict, getMoveTargetErrorMessage } from "@/lib/tree-draft-utils";
 import { describeTree, makeNode } from "./fixtures";
 
 describe("reconstructTree", () => {
@@ -100,6 +100,28 @@ describe("reconstructTree", () => {
       },
     ]);
   });
+
+  it("throws 'Tree structure contains a cycle' on cyclic input", () => {
+    const nodes = [
+      makeNode({ id: "A", name: "A", parentIds: ["B"], order: [0] }),
+      makeNode({ id: "B", name: "B", parentIds: ["A"], order: [0] }),
+    ];
+    expect(() => reconstructTree(nodes)).toThrow("Tree structure contains a cycle");
+  });
+
+  it("throws 'Tree structure contains a cycle' on self-parent", () => {
+    const nodes = [makeNode({ id: "A", name: "A", parentIds: ["A"], order: [0] })];
+    expect(() => reconstructTree(nodes)).toThrow("Tree structure contains a cycle");
+  });
+
+  it("does not throw on orphan node with missing parentId and returns reachable tree", () => {
+    const nodes = [
+      makeNode({ id: "rootA", name: "Root A", parentIds: ["root"], order: [0] }),
+      makeNode({ id: "orphan", name: "Orphan", parentIds: ["missing-parent"], order: [0] }),
+    ];
+    const tree = reconstructTree(nodes) as any;
+    expect(tree.map((n: any) => n.id)).toEqual(["rootA"]);
+  });
 });
 
 describe("flattenTree", () => {
@@ -192,5 +214,78 @@ describe("forEachInstance", () => {
     const rootA = updated.find((n: any) => n.id === "rootA");
     expect(rootA.name).toBe("Root A");
     expect(rootA.children.find((n: any) => n.id === "a1").name).toBe("A1");
+  });
+});
+
+describe("validateMoveTargets", () => {
+  const buildFixture = () => {
+    const nodes = [
+      makeNode({ id: "rootA", name: "Root A", parentIds: ["root"], order: [0] }),
+      makeNode({ id: "rootB", name: "Root B", parentIds: ["root"], order: [1] }),
+      makeNode({ id: "a1", name: "A1", parentIds: ["rootA"], order: [0] }),
+      makeNode({ id: "cloneC", name: "Clone C", parentIds: ["rootA", "rootB"], order: [1, 0] }),
+      makeNode({ id: "cChild", name: "C Child", parentIds: ["cloneC"], order: [0] }),
+      makeNode({ id: "cGrand", name: "C Grand", parentIds: ["cChild"], order: [0] }),
+    ];
+    return reconstructTree(nodes) as any;
+  };
+
+  it.each([
+    {
+      label: "self",
+      moves: [{ nodeId: "rootA", targetNodeId: "rootA", position: "child" as const, targetContextualParentId: "rootA" }],
+      checkTargetInSelection: true,
+      expected: { ok: false, code: "target-in-descendants" },
+    },
+    {
+      label: "direct child",
+      moves: [{ nodeId: "rootA", targetNodeId: "a1", position: "child" as const, targetContextualParentId: "a1" }],
+      checkTargetInSelection: true,
+      expected: { ok: false, code: "target-in-descendants" },
+    },
+    {
+      label: "deep descendant",
+      moves: [{ nodeId: "rootA", targetNodeId: "cGrand", position: "child" as const, targetContextualParentId: "cGrand" }],
+      checkTargetInSelection: true,
+      expected: { ok: false, code: "target-in-descendants" },
+    },
+    {
+      label: "descendant through a clone instance",
+      moves: [{ nodeId: "rootB", targetNodeId: "cGrand", position: "child" as const, targetContextualParentId: "cGrand" }],
+      checkTargetInSelection: true,
+      expected: { ok: false, code: "target-in-descendants" },
+    },
+    {
+      label: "root target",
+      moves: [{ nodeId: "a1", targetNodeId: "rootB", position: "sibling" as const, targetContextualParentId: null }],
+      checkTargetInSelection: true,
+      expected: { ok: true },
+    },
+    {
+      label: "sibling next to a selected node",
+      moves: [{ nodeId: "a1", targetNodeId: "a1", position: "sibling" as const, targetContextualParentId: "rootA" }],
+      checkTargetInSelection: true,
+      expected: { ok: false, code: "target-in-selection" },
+    },
+    {
+      label: "sibling next to an unselected node",
+      moves: [{ nodeId: "a1", targetNodeId: "cloneC", position: "sibling" as const, targetContextualParentId: "rootA" }],
+      checkTargetInSelection: true,
+      expected: { ok: true },
+    },
+  ])("$label", ({ moves, checkTargetInSelection, expected }) => {
+    const tree = buildFixture();
+    expect(validateMoveTargets(moves, tree, { checkTargetInSelection })).toEqual(expected);
+  });
+
+  it("findCloneParentConflict returns conflicting node when already under target parent, else undefined", () => {
+    const tree = buildFixture();
+    expect(findCloneParentConflict(["a1", "cloneC"], "rootA", tree)?.id).toBe("a1");
+    expect(findCloneParentConflict(["a1"], "rootB", tree)).toBeUndefined();
+  });
+
+  it("getMoveTargetErrorMessage returns distinct messages per code", () => {
+    expect(getMoveTargetErrorMessage("target-in-descendants")).toContain("own descendants");
+    expect(getMoveTargetErrorMessage("target-in-selection")).toContain("part of the selection");
   });
 });

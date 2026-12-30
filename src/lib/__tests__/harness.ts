@@ -116,6 +116,20 @@ export async function perform(
   return { command: captured[0].command, isUndoable: captured[0].isUndoable, ctx };
 }
 
+export async function performMaybe(
+  tree: TreeFile,
+  runAction: (ctx: ActionContext) => Promise<void>,
+  ctxOverrides?: Partial<ActionContext>
+): Promise<{ command: Command | undefined; isUndoable: boolean; ctx: ReturnType<typeof makeCtx> }> {
+  const ctx = makeCtx(tree, ctxOverrides);
+  await runAction(ctx);
+  const captured = ctx.capturedCommands;
+  if (captured.length === 0) {
+    return { command: undefined, isUndoable: false, ctx };
+  }
+  return { command: captured[0].command, isUndoable: captured[0].isUndoable, ctx };
+}
+
 /**
  * Immer produce calling command.execute on the draft, exactly as tree-roots.tsx lines 222-228 does.
  */
