@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { makeTree, describeTree, flatPlacements, defaultTemplate, assertInstancesConsistent } from './fixtures';
 import { fakeDb } from './fake-db';
+import { makeCtx } from './ctx';
 import { fullCycle, executeOn, undoOn, redoOn, assertConsistencyInvariant, knownBug } from './harness';
 import {
   updateNodeAction,
@@ -474,5 +475,215 @@ describe('Update Actions', () => {
     const redoneTree = redoneTrees.find((t) => t.id === startTree.id)!;
     expect(redoneTree.tree.find((n) => n.id === 'A')!.isStarred).toBe(true);
     assertConsistencyInvariant(redoneTree);
+  });
+
+  it(
+    'updateNodeAction undo of { name, data } sends only name and data to fake DB',
+    async () => {
+      const startTree = getStartingTree();
+      const { memoryTree, command } = await fullCycle(startTree, async (ctx) => {
+        await updateNodeAction(ctx, 'A', { name: 'New A', data: { 'f-title': 'New Title' } });
+      });
+
+      await undoOn([memoryTree], command);
+      const updateCalls = fakeDb.calls.filter((c) => c.method === 'updateNode');
+      expect(updateCalls).toHaveLength(2); // post + undo
+      const undoPayload = updateCalls[1].args[1] as Record<string, any>;
+      expect(Object.keys(undoPayload).sort()).toEqual(['data', 'name']);
+    }
+  );
+
+  it(
+    'updateNodeAction undo does not overwrite concurrent DB changes to order and parentIds',
+    async () => {
+      const startTree = getStartingTree();
+      const { memoryTree, command } = await fullCycle(startTree, async (ctx) => {
+        await updateNodeAction(ctx, 'A', { name: 'New A', data: { 'f-title': 'New Title' } });
+      });
+
+      // Simulate another session changing order and parentIds in DB
+      const rec = fakeDb.records.get('A')!;
+      rec.order = [99];
+      rec.parentIds = ['OtherParent'];
+
+      await undoOn([memoryTree], command);
+      expect(fakeDb.records.get('A')!.order).toEqual([99]);
+      expect(fakeDb.records.get('A')!.parentIds).toEqual(['OtherParent']);
+      expect(fakeDb.records.get('A')!.name).toBe('Node A');
+    }
+  );
+
+  it('updateNodeAction (c): node with isStarred absent edited { isStarred: true }, undo leaves strictly false in memory and DB', async () => {
+    const startTree = getStartingTree();
+    const nodeA = startTree.tree.find((n) => n.id === 'A')!;
+    delete (nodeA as any).isStarred;
+
+    const { memoryTree, command } = await fullCycle(startTree, async (ctx) => {
+      await updateNodeAction(ctx, 'A', { isStarred: true });
+    });
+    expect(memoryTree.tree.find((n) => n.id === 'A')!.isStarred).toBe(true);
+    assertConsistencyInvariant(memoryTree);
+
+    const undoneTree = (await undoOn([memoryTree], command)).find((t) => t.id === startTree.id)!;
+    expect(undoneTree.tree.find((n) => n.id === 'A')!.isStarred).toBe(false);
+    expect(fakeDb.records.get('A')!.isStarred).toBe(false);
+    assertConsistencyInvariant(undoneTree);
+  });
+
+  it('updateNodeAction (d): redo after undo reapplies exactly the same keys', async () => {
+    const startTree = getStartingTree();
+    const { memoryTree, command } = await fullCycle(startTree, async (ctx) => {
+      await updateNodeAction(ctx, 'A', { name: 'New A', data: { 'f-title': 'New Title' } });
+    });
+
+    const undoneTree = (await undoOn([memoryTree], command)).find((t) => t.id === startTree.id)!;
+    const redoneTree = (await redoOn([undoneTree], command)).find((t) => t.id === startTree.id)!;
+
+    expect(redoneTree.tree.find((n) => n.id === 'A')!.name).toBe('New A');
+    expect(redoneTree.tree.find((n) => n.id === 'A')!.data).toEqual({ 'f-title': 'New Title' });
+    assertConsistencyInvariant(redoneTree);
+  });
+
+  it('updateNodeAction (e): undo/redo on a clone updates every instance and keeps assertInstancesConsistent', async () => {
+    const startTree = getStartingTree();
+    const { memoryTree, command } = await fullCycle(startTree, async (ctx) => {
+      await updateNodeAction(ctx, 'C', { name: 'Updated C' });
+    });
+    assertInstancesConsistent(memoryTree.tree);
+    assertConsistencyInvariant(memoryTree);
+
+    const undoneTree = (await undoOn([memoryTree], command)).find((t) => t.id === startTree.id)!;
+    assertInstancesConsistent(undoneTree.tree);
+    expect(undoneTree.tree.find((n) => n.id === 'A')!.children.find((c) => c.id === 'C')!.name).toBe('Node C');
+    expect(undoneTree.tree.find((n) => n.id === 'B')!.children.find((c) => c.id === 'C')!.name).toBe('Node C');
+    assertConsistencyInvariant(undoneTree);
+
+    const redoneTree = (await redoOn([undoneTree], command)).find((t) => t.id === startTree.id)!;
+    assertInstancesConsistent(redoneTree.tree);
+    expect(redoneTree.tree.find((n) => n.id === 'A')!.children.find((c) => c.id === 'C')!.name).toBe('Updated C');
+    expect(redoneTree.tree.find((n) => n.id === 'B')!.children.find((c) => c.id === 'C')!.name).toBe('Updated C');
+    assertConsistencyInvariant(redoneTree);
+  });
+
+  it('updateNodeAction (f): { data } only edit keeps name/order/parentIds out of undo payload', async () => {
+    const startTree = getStartingTree();
+    const { memoryTree, command } = await fullCycle(startTree, async (ctx) => {
+      await updateNodeAction(ctx, 'A', { data: { 'f-title': 'Only Data' } });
+    });
+
+    await undoOn([memoryTree], command);
+    const updateCalls = fakeDb.calls.filter((c) => c.method === 'updateNode');
+    expect(updateCalls).toHaveLength(2);
+    const undoPayload = updateCalls[1].args[1] as Record<string, any>;
+    expect(Object.keys(undoPayload)).toEqual(['data']);
+  });
+
+  it(
+    'whole-node update (node-form rest shape) changing only name sends only name in post and undo',
+    async () => {
+      const startTree = getStartingTree();
+      const nodeA = startTree.tree.find((n) => n.id === 'A')!;
+      const { id: _id, children: _children, ...rest } = nodeA;
+      const { memoryTree, command } = await fullCycle(startTree, async (ctx) => {
+        await updateNodeAction(ctx, 'A', { ...rest, name: 'Renamed A' });
+      });
+      await undoOn([memoryTree], command);
+      const updateCalls = fakeDb.calls.filter((c) => c.method === 'updateNode');
+      expect(updateCalls).toHaveLength(2);
+      expect(Object.keys(updateCalls[0].args[1] as Record<string, any>)).toEqual(['name']);
+      expect(Object.keys(updateCalls[1].args[1] as Record<string, any>)).toEqual(['name']);
+    }
+  );
+
+  it(
+    'whole-node update (full node including id and children) changing only name sends only name in post and undo',
+    async () => {
+      const startTree = getStartingTree();
+      const nodeA = startTree.tree.find((n) => n.id === 'A')!;
+      const { memoryTree, command } = await fullCycle(startTree, async (ctx) => {
+        await updateNodeAction(ctx, 'A', { ...nodeA, name: 'Renamed A' } as any);
+      });
+      await undoOn([memoryTree], command);
+      const updateCalls = fakeDb.calls.filter((c) => c.method === 'updateNode');
+      expect(updateCalls).toHaveLength(2);
+      expect(Object.keys(updateCalls[0].args[1] as Record<string, any>)).toEqual(['name']);
+      expect(Object.keys(updateCalls[1].args[1] as Record<string, any>)).toEqual(['name']);
+    }
+  );
+
+  it(
+    'whole-node update renaming only preserves concurrent DB order and parentIds in post and undo',
+    async () => {
+      const startTree = getStartingTree();
+      const nodeA = startTree.tree.find((n) => n.id === 'A')!;
+      const { id: _id, children: _children, ...rest } = nodeA;
+      fakeDb.reset();
+      fakeDb.seedFromNodes(startTree.tree, startTree.id, startTree.userId);
+      fakeDb.records.get('A')!.order = [99];
+      fakeDb.records.get('A')!.parentIds = ['OtherParent'];
+
+      const ctx = makeCtx(startTree);
+      await updateNodeAction(ctx, 'A', { ...rest, name: 'Renamed A' });
+      const command = ctx.capturedCommands[0]!.command;
+      const [memoryTree] = await executeOn([startTree], command);
+      await command.post?.(memoryTree);
+      expect(fakeDb.records.get('A')!.order).toEqual([99]);
+      expect(fakeDb.records.get('A')!.parentIds).toEqual(['OtherParent']);
+
+      await undoOn([memoryTree], command);
+      expect(fakeDb.records.get('A')!.order).toEqual([99]);
+      expect(fakeDb.records.get('A')!.parentIds).toEqual(['OtherParent']);
+    }
+  );
+
+  it(
+    'whole-node update changing name and data sends only data and name in post and undo',
+    async () => {
+      const startTree = getStartingTree();
+      const nodeA = startTree.tree.find((n) => n.id === 'A')!;
+      const { id: _id, children: _children, ...rest } = nodeA;
+      const { memoryTree, command } = await fullCycle(startTree, async (ctx) => {
+        await updateNodeAction(ctx, 'A', { ...rest, name: 'Renamed A', data: { 'f-title': 'New Title' } });
+      });
+      await undoOn([memoryTree], command);
+      const updateCalls = fakeDb.calls.filter((c) => c.method === 'updateNode');
+      expect(updateCalls).toHaveLength(2);
+      expect(Object.keys(updateCalls[0].args[1] as Record<string, any>).sort()).toEqual(['data', 'name']);
+      expect(Object.keys(updateCalls[1].args[1] as Record<string, any>).sort()).toEqual(['data', 'name']);
+    }
+  );
+
+  it('updateNodeAction with no changed keys creates no command and makes no DB call', async () => {
+    const startTree = getStartingTree();
+    const nodeA = startTree.tree.find((n) => n.id === 'A')!;
+    fakeDb.reset();
+    fakeDb.seedFromNodes(startTree.tree, startTree.id, startTree.userId);
+    const ctx = makeCtx(startTree);
+
+    await updateNodeAction(ctx, 'A', { ...nodeA } as any);
+    expect(ctx.capturedCommands).toHaveLength(0);
+    expect(fakeDb.calls).toHaveLength(0);
+  });
+
+  it('updateNodeAction allowlist: differing non-allowlisted keys (updatedAt, createdAt, children, treeId, userId) are excluded from post and undo payloads', async () => {
+    const startTree = getStartingTree();
+    const nodeA = startTree.tree.find((n) => n.id === 'A')!;
+    const { memoryTree, command } = await fullCycle(startTree, async (ctx) => {
+      await updateNodeAction(ctx, 'A', {
+        ...nodeA,
+        name: 'New',
+        updatedAt: '2099-01-01T00:00:00.000Z',
+        createdAt: '2001-01-01T00:00:00.000Z',
+        children: [{ ...nodeA, id: 'Other', children: [] }],
+        treeId: 'other-tree',
+        userId: 'other-user',
+      } as any);
+    });
+
+    await undoOn([memoryTree], command);
+    const updateCalls = fakeDb.calls.filter((c) => c.method === 'updateNode');
+    expect(updateCalls).toHaveLength(2);
+    expect(Object.keys(updateCalls[0].args[1] as Record<string, any>)).toEqual(['name']);
+    expect(Object.keys(updateCalls[1].args[1] as Record<string, any>)).toEqual(['name']);
   });
 });

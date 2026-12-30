@@ -293,27 +293,39 @@ export async function updateNodeAction(
   if (!nodeInfo) return;
   const originalNode = { ...nodeInfo.node, data: { ...nodeInfo.node.data } }; // Deep enough copy for this
 
+  const ALLOWED_UPDATE_KEYS = ['name', 'data', 'templateId', 'isStarred', 'parentIds', 'order'] as const;
+  const changedKeys = Object.keys(newNodeData).filter((key) => {
+    if (!(ALLOWED_UPDATE_KEYS as readonly string[]).includes(key)) return false;
+    const newVal = key === 'isStarred' ? !!(newNodeData as any)[key] : (newNodeData as any)[key];
+    const curVal = key === 'isStarred' ? !!(originalNode as any)[key] : (originalNode as any)[key];
+    return JSON.stringify(newVal) !== JSON.stringify(curVal);
+  });
+  if (changedKeys.length === 0) return;
+
+  const filteredUpdates: Partial<Omit<TreeNode, 'id' | 'children'>> = {};
+  const originalData: Partial<Omit<TreeNode, 'id' | 'children'>> = {};
+  for (const key of changedKeys) {
+    if (key === 'isStarred') {
+      filteredUpdates.isStarred = !!(newNodeData as any).isStarred;
+      originalData.isStarred = !!originalNode.isStarred;
+    } else {
+      (filteredUpdates as any)[key] = (newNodeData as any)[key];
+      (originalData as any)[key] = (originalNode as any)[key];
+    }
+  }
+
   const command: UpdateNodesCommand = {
     type: 'UPDATE_NODES',
-    payload: [{ nodeId, updates: newNodeData, originalData: { name: originalNode.name, data: originalNode.data, order: originalNode.order, parentIds: originalNode.parentIds, isStarred: originalNode.isStarred, templateId: originalNode.templateId } }],
+    payload: [{ nodeId, updates: filteredUpdates, originalData }],
     execute: (draft: WritableDraft<TreeFile[]>) => {
       const tree = draft.find((t: TreeFile) => t.id === activeTreeId)?.tree;
       if (!tree) return;
-
-      const updateAllInstances = (nodes: WritableDraft<TreeNode>[]) => {
-        for (const node of nodes) {
-          if (node.id === nodeId) {
-            Object.assign(node, newNodeData);
-          }
-          if (node.children) {
-            updateAllInstances(node.children);
-          }
-        }
-      };
-      updateAllInstances(tree);
+      forEachInstance(tree, nodeId, (instance) => {
+        Object.assign(instance, newNodeData);
+      });
     },
     post: async (finalTreeFile?: TreeFile, timestamp?: string) => {
-      await updateNodeInDb(nodeId, newNodeData, timestamp);
+      await updateNodeInDb(nodeId, filteredUpdates, timestamp);
     },
     undo: async (timestamp?: string) => {
       const { originalData } = command.payload[0];
@@ -323,18 +335,9 @@ export async function updateNodeAction(
       const { nodeId, originalData } = (command as UpdateNodesCommand).payload[0];
       const tree = draft.find((t: TreeFile) => t.id === activeTreeId)?.tree;
       if (!tree) return;
-
-      const updateAllInstances = (nodes: WritableDraft<TreeNode>[]) => {
-        for (const node of nodes) {
-          if (node.id === nodeId) {
-            Object.assign(node, originalData);
-          }
-          if (node.children) {
-            updateAllInstances(node.children);
-          }
-        }
-      };
-      updateAllInstances(tree);
+      forEachInstance(tree, nodeId, (instance) => {
+        Object.assign(instance, originalData);
+      });
     }
   };
   await executeCommand(command);
